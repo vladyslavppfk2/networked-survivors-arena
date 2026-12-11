@@ -3,6 +3,7 @@ package ua.diploma.survivors.protocol.message;
 import ua.diploma.survivors.protocol.ProtocolException;
 import ua.diploma.survivors.protocol.bits.BitReader;
 import ua.diploma.survivors.protocol.bits.BitWriter;
+import ua.diploma.survivors.protocol.replication.Quantization;
 
 /**
  * Одноразові ігрові факти із секції подій снапшота (NETWORK_PROTOCOL.md §6).
@@ -11,12 +12,14 @@ import ua.diploma.survivors.protocol.bits.BitWriter;
  * якщо загубився спалах удару — гравець його просто не побачить. Тому сервер повторює кожну
  * подію в усіх снапшотах, доки клієнт не підтвердить, що отримав хоч один із них.
  *
- * <p>Кожна подія на дроті — 4 біти типу + поля. Коди 1–2 зарезервовані за подіями снарядів
- * для режиму {@code projectiles: events} (Phase 6).
+ * <p>Кожна подія на дроті — 4 біти типу + поля. Коди 1–2 — події снарядів, сервер шле їх
+ * лише в режимі {@code projectiles: events}.
  */
 public sealed interface GameEvent {
 
     int TYPE_BITS = 4;
+    int TYPE_PROJECTILE_SPAWN = 1;
+    int TYPE_PROJECTILE_DESPAWN = 2;
     int TYPE_HIT = 3;
     int TYPE_PLAYER_DOWNED = 4;
     int TYPE_PLAYER_REVIVED = 5;
@@ -35,6 +38,26 @@ public sealed interface GameEvent {
         public Hit {
             damage = Math.min(Math.max(damage, 0), MAX_DAMAGE);
         }
+    }
+
+    /**
+     * Снаряд з'явився (режим {@code projectiles: events}). Далі клієнт сам веде його по прямій:
+     * {@code позиція(t) = origin + напрямок × швидкість архетипу × (t − spawnTick) × dt}.
+     * Сервер заздалегідь «прив'язує» origin до сітки 1/64 м, а напрямок — до 4096 кроків,
+     * тож квантизація тут нічого не спотворює: клієнт стартує з точно тієї ж точки.
+     *
+     * <p>Розмір — ~110 біт один раз за життя снаряда, замість ~50 біт у кожному снапшоті
+     * весь час, поки він летить. Саме це порівнює експеримент.
+     */
+    record ProjectileSpawned(int slot, int generation, int archetype, float originX, float originY,
+                             int direction, int spawnTick, int ownerIndex) implements GameEvent {
+    }
+
+    /** Снаряд зник: {@code reason} 0 — влучив, 1 — згас (дальність), 2 — вилетів за арену. */
+    record ProjectileDespawned(int slot, int reason) implements GameEvent {
+        public static final int HIT = 0;
+        public static final int EXPIRED = 1;
+        public static final int OUT_OF_ARENA = 2;
     }
 
     /** Ворог у слоті {@code enemySlot} загинув від гравця {@code killerIndex}. */
@@ -61,6 +84,22 @@ public sealed interface GameEvent {
 
     default void write(BitWriter w) {
         switch (this) {
+            case ProjectileSpawned p -> {
+                w.writeUnsigned(TYPE_PROJECTILE_SPAWN, TYPE_BITS);
+                w.writeUnsigned(p.slot(), 16);
+                w.writeUnsigned(p.generation(), 6);
+                w.writeUnsigned(p.archetype(), 4);
+                w.writeUnsigned(Quantization.quantizePosition(p.originX()), Quantization.POSITION_BITS);
+                w.writeUnsigned(Quantization.quantizePosition(p.originY()), Quantization.POSITION_BITS);
+                w.writeUnsigned(p.direction(), InputCommand.AIM_BITS);
+                w.writeBits(p.spawnTick(), 32);
+                w.writeUnsigned(p.ownerIndex(), 2);
+            }
+            case ProjectileDespawned p -> {
+                w.writeUnsigned(TYPE_PROJECTILE_DESPAWN, TYPE_BITS);
+                w.writeUnsigned(p.slot(), 16);
+                w.writeUnsigned(p.reason(), 2);
+            }
             case Hit hit -> {
                 w.writeUnsigned(TYPE_HIT, TYPE_BITS);
                 w.writeBool(hit.targetIsPlayer());
@@ -97,6 +136,11 @@ public sealed interface GameEvent {
     static GameEvent read(BitReader r) {
         int type = r.readBits(TYPE_BITS);
         return switch (type) {
+            case TYPE_PROJECTILE_SPAWN -> new ProjectileSpawned(r.readBits(16), r.readBits(6), r.readBits(4),
+                    Quantization.dequantizePosition(r.readBits(Quantization.POSITION_BITS)),
+                    Quantization.dequantizePosition(r.readBits(Quantization.POSITION_BITS)),
+                    r.readBits(InputCommand.AIM_BITS), r.readBits(32), r.readBits(2));
+            case TYPE_PROJECTILE_DESPAWN -> new ProjectileDespawned(r.readBits(16), r.readBits(2));
             case TYPE_HIT -> new Hit(r.readBool(), r.readBits(16), r.readBits(12), r.readBool());
             case TYPE_ENEMY_KILLED -> new EnemyKilled(r.readBits(16), r.readBits(2));
             case TYPE_PLAYER_DOWNED -> new PlayerDowned(r.readBits(2));

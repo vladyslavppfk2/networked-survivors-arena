@@ -33,6 +33,8 @@ import ua.diploma.survivors.protocol.message.ReliableMessageType;
 import ua.diploma.survivors.protocol.message.SnapshotFragments;
 import ua.diploma.survivors.protocol.message.SnapshotMessage;
 import ua.diploma.survivors.protocol.packet.DisconnectReason;
+import ua.diploma.survivors.protocol.replication.SnapshotDecoder;
+import ua.diploma.survivors.protocol.replication.SnapshotFormat;
 import ua.diploma.survivors.protocol.packet.PacketBuilder;
 import ua.diploma.survivors.protocol.packet.PacketHeader;
 import ua.diploma.survivors.protocol.packet.PacketReader;
@@ -88,6 +90,12 @@ public final class BotClient implements AutoCloseable {
     private int nextEventSeq;
     /** Останні команди за номером (кільце). Більше 64 непідтверджених бути не може. */
     private final InputCommand[] commandHistory = new InputCommand[64];
+    /** Тік світу, який бот «бачив», коли створював команду, — для lag compensation на сервері. */
+    private final int[] commandViewTicks = new int[64];
+    private volatile SnapshotDecoder decoder;
+    /** Снаряди, про які бот знає з подій PROJECTILE_SPAWN (режим projectiles: events). */
+    private final java.util.Set<Integer> trackedProjectiles = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private volatile long projectileSpawnEvents;
     private volatile State state = State.CONNECTING;
     private volatile DisconnectReason disconnectReason;
     private byte[] cookie;
@@ -231,6 +239,8 @@ public final class BotClient implements AutoCloseable {
                     sessionKey = accept.sessionKey();
                     clientIndex = accept.clientIndex();
                     tickRate = accept.tickRate();
+                    // Як розбирати снапшоти, сервер каже один раз — прапорцями в CONNECT_ACCEPT.
+                    decoder = new SnapshotDecoder(SnapshotFormat.fromFlags(accept.replicationFlags()));
                     state = State.CONNECTED;
                     lastHeardNanos = now;
                     reliable.enqueue(ReliableMessageType.CLIENT_READY, new byte[0]);
@@ -253,11 +263,11 @@ public final class BotClient implements AutoCloseable {
         lastHeardNanos = now;
         sentLog.processAcks(header.ack(), header.ackBits(), now, reliable::onPacketAcked);
         switch (header.type()) {
-            case SNAPSHOT -> onSnapshot(SnapshotMessage.read(PacketReader.payloadBits(data, data.length)));
+            case SNAPSHOT -> onSnapshot(decoder.decode(PacketReader.payloadBits(data, data.length)));
             case SNAPSHOT_FRAGMENT -> {
                 int length = fragments.accept(PacketReader.payload(data, data.length));
                 if (length >= 0) {
-                    onSnapshot(SnapshotMessage.read(new BitReader(fragments.buffer(), 0, length)));
+                    onSnapshot(decoder.decode(new BitReader(fragments.buffer(), 0, length)));
                 }
             }
             case PONG -> {
@@ -277,8 +287,10 @@ public final class BotClient implements AutoCloseable {
     }
 
     private void onSnapshot(SnapshotMessage snapshot) {
-        // Снапшоти можуть прийти не по порядку — старіший за вже отриманий просто ігноруємо.
-        if (snapshot.serverTick() <= lastSnapshotTick) {
+        // null — delta-снапшот від baseline, якого в нас немає. Пропускаємо: сервер помітить,
+        // що ми нічого нового не підтверджуємо, і закодує від того, що в нас є.
+        // Снапшоти можуть прийти не по порядку — старіший за вже отриманий теж ігноруємо.
+        if (snapshot == null || snapshot.serverTick() <= lastSnapshotTick) {
             return;
         }
         lastSnapshotTick = snapshot.serverTick();
@@ -319,6 +331,11 @@ public final class BotClient implements AutoCloseable {
         switch (event) {
             case GameEvent.EnemyKilled killed when killed.killerIndex() == clientIndex -> kills++;
             case GameEvent.PlayerDowned downed when downed.clientIndex() == clientIndex -> timesDowned++;
+            case GameEvent.ProjectileSpawned spawned -> {
+                projectileSpawnEvents++;
+                trackedProjectiles.add(spawned.slot());
+            }
+            case GameEvent.ProjectileDespawned despawned -> trackedProjectiles.remove(despawned.slot());
             default -> {
             }
         }
@@ -370,6 +387,8 @@ public final class BotClient implements AutoCloseable {
                 buttons,
                 0);
         commandHistory[nextCommandSeq % commandHistory.length] = command;
+        // Бот не інтерполює і «бачить» рівно останній отриманий снапшот.
+        commandViewTicks[nextCommandSeq % commandViewTicks.length] = lastSnapshotTick;
         nextCommandSeq++;
         sendInput();
 
@@ -455,7 +474,11 @@ public final class BotClient implements AutoCloseable {
         int first = Math.min(newest, Math.max(firstUnackedCommandSeq, newest - InputMessage.MAX_COMMANDS + 1));
         List<InputCommand> commands = new ArrayList<>(newest - first + 1);
         for (int seq = first; seq <= newest; seq++) {
-            commands.add(commandHistory[seq % commandHistory.length]);
+            // Повторні (ще не підтверджені) команди їдуть у новому пакеті поруч із новою, тож їхній
+            // тік огляду треба перерахувати відносно найновішого, а не брати збережене зміщення.
+            InputCommand c = commandHistory[seq % commandHistory.length];
+            int offset = Math.clamp(lastSnapshotTick - commandViewTicks[seq % commandViewTicks.length], 0, 63);
+            commands.add(new InputCommand(c.moveX(), c.moveY(), c.aimAngle(), c.buttons(), offset));
         }
         InputMessage input = new InputMessage(lastSnapshotTick, lastSnapshotTick, first, commands);
         beginSequenced(PacketType.INPUT);
@@ -542,6 +565,21 @@ public final class BotClient implements AutoCloseable {
     /** RTT за PING/PONG. Рахується лише з потоку бота, тут читається «приблизно». */
     public double pingRttMillis() {
         return pingRtt.rttMillis();
+    }
+
+    /** Скільки снапшотів довелося викинути через відсутній baseline (має бути ≈0). */
+    public long snapshotsWithoutBaseline() {
+        SnapshotDecoder d = decoder;
+        return d == null ? 0 : d.missingBaseline();
+    }
+
+    /** Скільки снарядів бот зараз «веде» за подіями (у режимі projectiles: events). */
+    public int trackedProjectiles() {
+        return trackedProjectiles.size();
+    }
+
+    public long projectileSpawnEvents() {
+        return projectileSpawnEvents;
     }
 
     /** Підсумок матчу, якщо сервер його вже надіслав. */

@@ -33,6 +33,8 @@ import ua.diploma.survivors.protocol.message.SnapshotMessage.EnemyState;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.PickupState;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.PlayerState;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.ProjectileState;
+import ua.diploma.survivors.protocol.replication.SnapshotCodec;
+import ua.diploma.survivors.protocol.replication.SnapshotFormat;
 import ua.diploma.survivors.protocol.packet.PacketBuilder;
 import ua.diploma.survivors.protocol.packet.PacketReader;
 
@@ -73,17 +75,20 @@ class MessagesTest {
                         new GameEvent.PlayerRevived(1),
                         new GameEvent.PlayerDied(2),
                         // Довжину беремо кратною кроку кодування (5 см), щоб порівнювати точно.
-                        new GameEvent.Hitscan(1, 2048, 240 * GameEvent.HITSCAN_LENGTH_STEP)));
+                        new GameEvent.Hitscan(1, 2048, 240 * GameEvent.HITSCAN_LENGTH_STEP),
+                        // Точка старту снаряда — на сітці 1/64 м, як її ставить сервер.
+                        new GameEvent.ProjectileSpawned(513, 63, 1, 12.5f, -3.015625f, 4095, 123_456, 3),
+                        new GameEvent.ProjectileDespawned(513, GameEvent.ProjectileDespawned.OUT_OF_ARENA)));
 
         PacketBuilder builder = new PacketBuilder();
         builder.begin(PacketType.SNAPSHOT);
         BitWriter w = builder.bits();
-        snapshot.write(w);
+        SnapshotCodec.writeComplete(w, SnapshotFormat.RAW, snapshot, -1);
         builder.endBits(w);
         int length = builder.seal();
 
         byte[] packet = Arrays.copyOf(builder.array(), length);
-        assertThat(SnapshotMessage.read(PacketReader.payloadBits(packet, length))).isEqualTo(snapshot);
+        assertThat(SnapshotCodec.readComplete(PacketReader.payloadBits(packet, length), SnapshotFormat.RAW)).isEqualTo(snapshot);
     }
 
     @Test
@@ -92,10 +97,10 @@ class MessagesTest {
                 List.of(new EnemyState(0, 0, 0, 0f, 0f, 0f, 1f / 3)), List.of(), List.of(), List.of());
         byte[] buf = new byte[64];
         BitWriter w = new BitWriter(buf, 0, buf.length);
-        snapshot.write(w);
+        SnapshotCodec.writeComplete(w, SnapshotFormat.RAW, snapshot, -1);
         int bytes = w.flush();
 
-        float decoded = SnapshotMessage.read(new BitReader(buf, 0, bytes)).enemies().get(0).hpFraction();
+        float decoded = SnapshotCodec.readComplete(new BitReader(buf, 0, bytes), SnapshotFormat.RAW).enemies().get(0).hpFraction();
         assertThat(decoded).isCloseTo(1f / 3, within(1e-4f));
     }
 
@@ -130,7 +135,7 @@ class MessagesTest {
         SnapshotMessage snapshot = new SnapshotMessage(42, 0, 7, 0, List.of(), enemies, List.of(), List.of(), List.of());
         byte[] encoded = new byte[SnapshotFragments.MAX_SNAPSHOT_SIZE];
         BitWriter w = new BitWriter(encoded, 0, encoded.length);
-        snapshot.write(w);
+        SnapshotCodec.writeComplete(w, SnapshotFormat.RAW, snapshot, -1);
         int length = w.flush();
         int count = SnapshotFragments.fragmentCount(length);
         assertThat(count).isGreaterThan(1);
@@ -154,7 +159,7 @@ class MessagesTest {
             }
         }
         assertThat(assembled).isEqualTo(length);
-        assertThat(SnapshotMessage.read(new BitReader(assembler.buffer(), 0, assembled))).isEqualTo(snapshot);
+        assertThat(SnapshotCodec.readComplete(new BitReader(assembler.buffer(), 0, assembled), SnapshotFormat.RAW)).isEqualTo(snapshot);
     }
 
     @Test

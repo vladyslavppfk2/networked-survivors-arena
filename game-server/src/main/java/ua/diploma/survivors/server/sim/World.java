@@ -15,6 +15,8 @@ import ua.diploma.survivors.protocol.message.SnapshotMessage.PickupState;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.PlayerState;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.ProjectileState;
 import ua.diploma.survivors.server.config.ServerConfig;
+import ua.diploma.survivors.protocol.replication.Quantization;
+import ua.diploma.survivors.server.sim.combat.PositionHistory;
 import ua.diploma.survivors.server.sim.combat.ProjectileStore;
 import ua.diploma.survivors.server.sim.combat.Weapon;
 import ua.diploma.survivors.server.sim.enemy.EnemyArchetype;
@@ -81,6 +83,13 @@ public final class World {
     private static final float PICKUP_LIFETIME_SECONDS = 60f;
     /** Промінь лазера перевіряється відрізками такої довжини — щоб запит до сітки лишався малим. */
     private static final float HITSCAN_CHUNK = 2f;
+    private static final float HITSCAN_RADIUS = 0.05f;
+    /**
+     * Наскільки далеко в минуле дозволено «відкотити» світ для пострілу (NETWORK_SYNCHRONIZATION.md §6).
+     * Більше — і гравцям з малим пінгом стає прикро: їх «наздоганяють» постріли з екрана, якого
+     * вже давно немає. Клієнт із пінгом понад межу отримує компенсацію лише частково.
+     */
+    private static final float MAX_REWIND_SECONDS = 0.2f;
 
     private final int tickRate;
     private final float dt;
@@ -102,6 +111,11 @@ public final class World {
     private final int[] nearby = new int[512];
     private final List<GameEvent> events = new ArrayList<>();
 
+    /** Історія позицій ворогів для lag compensation; {@code null}, якщо її вимкнено. */
+    private final PositionHistory history;
+    private final int maxRewindTicks;
+    private long compensatedShots;
+
     private int tick;
     /** Скільки тіків триває бій (без очікування і відліку). */
     private int runningTicks;
@@ -111,6 +125,14 @@ public final class World {
 
     public World(ServerConfig.Simulation simulation, ServerConfig.Spawning spawning, ServerConfig.MatchRules rules,
                  long seed, WorldListener listener) {
+        this(simulation, spawning, rules, seed, listener, false);
+    }
+
+    /**
+     * @param lagCompensation перевіряти постріли лазера по тому стану світу, який бачив стрілець
+     */
+    public World(ServerConfig.Simulation simulation, ServerConfig.Spawning spawning, ServerConfig.MatchRules rules,
+                 long seed, WorldListener listener, boolean lagCompensation) {
         this.tickRate = simulation.tickRate();
         this.dt = simulation.tickSeconds();
         this.arenaHalfSize = simulation.arenaHalfSize();
@@ -124,6 +146,8 @@ public final class World {
         this.projectiles = new ProjectileStore(simulation.projectileCapacity(), reuseDelay);
         this.pickups = new PickupStore(simulation.pickupCapacity(), reuseDelay);
         this.enemyGrid = new SpatialGrid(arenaHalfSize, GRID_CELL_SIZE, simulation.enemyCapacity());
+        this.maxRewindTicks = Math.round(MAX_REWIND_SECONDS * tickRate);
+        this.history = lagCompensation ? new PositionHistory(maxRewindTicks + 2, simulation.enemyCapacity()) : null;
     }
 
     // ------------------------------------------------------------------------------------
@@ -162,12 +186,19 @@ public final class World {
         events.clear();
     }
 
+    /** Тік бою без lag compensation (тести, симуляції без мережі). */
+    public void step(InputCommand[] commands) {
+        step(commands, null);
+    }
+
     /**
      * Просуває бій на один тік.
      *
-     * @param commands команда для кожного слота гравця; для порожніх слотів значення ігнорується
+     * @param commands  команда для кожного слота гравця; для порожніх слотів значення ігнорується
+     * @param viewTicks для кожного слота — тік світу, який гравець бачив, створюючи команду
+     *                  (для lag compensation); {@code null} — компенсації немає
      */
-    public void step(InputCommand[] commands) {
+    public void step(InputCommand[] commands, int[] viewTicks) {
         tick++;
         runningTicks++;
         events.clear();
@@ -183,7 +214,8 @@ public final class World {
         for (PlayerEntity player : players) {
             if (player != null) {
                 InputCommand command = commands[player.clientIndex];
-                actPlayer(player, command == null ? InputCommand.IDLE : command);
+                int viewTick = viewTicks == null ? tick : viewTicks[player.clientIndex];
+                actPlayer(player, command == null ? InputCommand.IDLE : command, viewTick);
             }
         }
 
@@ -195,6 +227,10 @@ public final class World {
         applyContactDamage();
         collectPickups();
         spawnEnemies();
+        if (history != null) {
+            // Записуємо кінцевий стан тіку — саме його клієнт побачить у снапшоті з цим тіком.
+            history.record(tick, enemies);
+        }
 
         for (PlayerEntity player : players) {
             if (player != null && player.state != PlayerState.STATE_DEAD) {
@@ -288,7 +324,7 @@ public final class World {
     // Рух і зброя гравця
     // ------------------------------------------------------------------------------------
 
-    private void actPlayer(PlayerEntity player, InputCommand command) {
+    private void actPlayer(PlayerEntity player, InputCommand command, int viewTick) {
         if (!player.isAlive()) {
             // Той, хто лежить, не ходить і не стріляє. Команди все одно «з'їдаються» буфером —
             // інакше після підйому гравець виконав би все, що натискав, поки лежав.
@@ -308,7 +344,7 @@ public final class World {
             }
             boolean fired = switch (weapon.kind) {
                 case AIMED_PROJECTILE -> fireBolt(player, weapon, level, command.aimAngle());
-                case HITSCAN -> fireLaser(player, weapon, level, command.aimAngle());
+                case HITSCAN -> fireLaser(player, weapon, level, command.aimAngle(), viewTick);
                 case NOVA -> fireNova(player, weapon, level);
                 case AURA -> pulseAura(player, weapon, level);
             };
@@ -324,37 +360,122 @@ public final class World {
         // Снаряд з'являється на краю «тіла» гравця, а не в центрі — так виглядає природніше.
         float x = player.posX + (float) Math.cos(angle) * PlayerEntity.RADIUS;
         float y = player.posY + (float) Math.sin(angle) * PlayerEntity.RADIUS;
-        return projectiles.spawn(weapon, weapon.damageAt(level, player.might()), player.clientIndex,
-                x, y, angle, tick, tickRate) >= 0;
+        return spawnProjectile(weapon, weapon.damageAt(level, player.might()), player, x, y, angle) >= 0;
+    }
+
+    /**
+     * Запускає снаряд і повідомляє про це подією (її отримають клієнти в режимі {@code projectiles: events}).
+     *
+     * <p>Старт і напрямок одразу «прив'язуємо» до того, що вміщує подія: точка — до сітки 1/64 м,
+     * напрямок — до 4096 кроків. Різниця непомітна (менше сантиметра і 0,09°), зате клієнт
+     * починає вести снаряд з <i>точно</i> тієї ж точки, що й сервер, і траєкторії не розходяться.
+     * Прив'язка діє в усіх режимах, щоб експерименти порівнювали однакову гру.
+     */
+    private int spawnProjectile(Weapon weapon, float damage, PlayerEntity owner, float x, float y, float angle) {
+        int direction = Quantization.quantizeAngle(angle, InputCommand.AIM_BITS);
+        float snappedAngle = Quantization.dequantizeAngle(direction, InputCommand.AIM_BITS);
+        float originX = Quantization.snapPosition(x);
+        float originY = Quantization.snapPosition(y);
+        int slot = projectiles.spawn(weapon, damage, owner.clientIndex, originX, originY, snappedAngle, tick, tickRate);
+        if (slot >= 0) {
+            // Снаряд ще встигне пролетіти один крок у цьому ж тіці, тож «у точці origin» він був
+            // наприкінці попереднього: позиція(t) = origin + напрямок × швидкість × dt × (t − (tick − 1)).
+            events.add(new GameEvent.ProjectileSpawned(slot, projectiles.generation(slot), weapon.projectileArchetype,
+                    originX, originY, direction, tick - 1, owner.clientIndex));
+        }
+        return slot;
+    }
+
+    private void removeProjectile(int slot, int reason) {
+        projectiles.remove(slot, tick);
+        events.add(new GameEvent.ProjectileDespawned(slot, reason));
     }
 
     /**
      * Лазер влучає миттєво в першого ворога на промені.
      *
-     * <p>Зараз промінь перевіряється по <i>поточних</i> позиціях ворогів. Гравець же бачив їх
-     * із запізненням (RTT + інтерполяція), тож при великій затримці лазер «маже» по рухомих
-     * цілях. Виправлення — lag compensation (Phase 6): перевіряти по позиціях на {@code viewTick},
-     * який клієнт уже надсилає в INPUT.
+     * <p>Гравець бачив ворогів із запізненням (RTT + інтерполяція), тож без компенсації лазер
+     * «маже» по рухомих цілях тим сильніше, чим більший пінг. З увімкненою lag compensation
+     * промінь перевіряється по позиціях ворогів на тік {@code viewTick}, який бачив стрілець
+     * (але не далі за {@link #MAX_REWIND_SECONDS} у минуле), а шкоди зазнає поточний ворог —
+     * якщо він ще живий і це той самий ворог (те саме покоління слота).
      */
-    private boolean fireLaser(PlayerEntity player, Weapon weapon, int level, int aimAngle) {
+    private boolean fireLaser(PlayerEntity player, Weapon weapon, int level, int aimAngle, int viewTick) {
         float angle = InputCommand.aimToRadians(aimAngle);
         float dirX = (float) Math.cos(angle);
         float dirY = (float) Math.sin(angle);
+        float damage = weapon.damageAt(level, player.might());
+        int rewindTick = rewindTick(viewTick);
+        if (rewindTick >= 0) {
+            compensatedShots++;
+            float beam = fireLaserInPast(player, weapon, damage, dirX, dirY, rewindTick);
+            events.add(new GameEvent.Hitscan(player.clientIndex, aimAngle, beam));
+            return true;
+        }
         float beam = weapon.reach;
         for (float start = 0; start < weapon.reach; start += HITSCAN_CHUNK) {
             float length = Math.min(HITSCAN_CHUNK, weapon.reach - start);
             float x0 = player.posX + dirX * start;
             float y0 = player.posY + dirY * start;
-            int victim = firstEnemyOnSegment(x0, y0, dirX, dirY, length, 0.05f);
+            int victim = firstEnemyOnSegment(x0, y0, dirX, dirY, length, HITSCAN_RADIUS);
             if (victim >= 0) {
                 float along = (enemies.posX[victim] - x0) * dirX + (enemies.posY[victim] - y0) * dirY;
                 beam = start + Math.max(0f, along - enemies.type(victim).radius);
-                damageEnemy(victim, weapon.damageAt(level, player.might()), weapon.critChance, player);
+                damageEnemy(victim, damage, weapon.critChance, player);
                 break;
             }
         }
         events.add(new GameEvent.Hitscan(player.clientIndex, aimAngle, beam));
         return true;
+    }
+
+    /**
+     * На який тік відкотити світ для пострілу, або −1, якщо відкочувати не треба: компенсацію
+     * вимкнено, клієнт ще не бачив жодного снапшота, або він і так бачить поточний стан.
+     */
+    private int rewindTick(int viewTick) {
+        if (history == null || viewTick <= 0) {
+            return -1;
+        }
+        // Поточні позиції ворогів (до їхнього руху в цьому тіці) — це кінець тіку tick − 1.
+        int newest = tick - 1;
+        if (viewTick >= newest) {
+            return -1;
+        }
+        int target = Math.max(viewTick, newest - maxRewindTicks);
+        return history.has(target) ? target : -1;
+    }
+
+    /**
+     * Промінь по минулих позиціях. Сітка побудована для поточних позицій, тож тут — простий
+     * перебір; лазер стріляє раз на 0,6 с, і навіть 1000 ворогів — це мікросекунди.
+     */
+    private float fireLaserInPast(PlayerEntity player, Weapon weapon, float damage, float dirX, float dirY,
+                                  int rewindTick) {
+        int best = -1;
+        float bestAlong = Float.MAX_VALUE;
+        for (int j = 0; j < history.count(rewindTick); j++) {
+            int generation = history.generation(rewindTick, j);
+            if (generation == PositionHistory.EMPTY || !enemies.alive[j] || enemies.generation(j) != generation) {
+                continue; // тоді тут нікого не було, або той ворог уже загинув і слот зайняв інший
+            }
+            float cx = history.posX(rewindTick, j) - player.posX;
+            float cy = history.posY(rewindTick, j) - player.posY;
+            float along = Math.max(0f, Math.min(weapon.reach, cx * dirX + cy * dirY));
+            float ex = cx - dirX * along;
+            float ey = cy - dirY * along;
+            float hitDistance = HITSCAN_RADIUS + enemies.type(j).radius;
+            if (ex * ex + ey * ey <= hitDistance * hitDistance && along < bestAlong) {
+                bestAlong = along;
+                best = j;
+            }
+        }
+        if (best < 0) {
+            return weapon.reach;
+        }
+        float beam = Math.max(0f, bestAlong - enemies.type(best).radius);
+        damageEnemy(best, damage, weapon.critChance, player);
+        return beam;
     }
 
     /** Кільце снарядів навколо гравця. Кільце щоразу трохи повертається, щоб не бити в ті самі «щілини». */
@@ -364,7 +485,7 @@ public final class World {
         float damage = weapon.damageAt(level, player.might());
         for (int k = 0; k < count; k++) {
             float angle = base + (float) (2 * Math.PI * k / count);
-            projectiles.spawn(weapon, damage, player.clientIndex, player.posX, player.posY, angle, tick, tickRate);
+            spawnProjectile(weapon, damage, player, player.posX, player.posY, angle);
         }
         return true;
     }
@@ -523,7 +644,7 @@ public final class World {
                 continue;
             }
             if (tick >= projectiles.expireTick[i]) {
-                projectiles.remove(i, tick);
+                removeProjectile(i, GameEvent.ProjectileDespawned.EXPIRED);
                 continue;
             }
             Weapon weapon = Weapon.byProjectileArchetype(projectiles.archetype[i]);
@@ -536,13 +657,13 @@ public final class World {
             int victim = firstEnemyOnSegment(x0, y0, dirX, dirY, stepLength, weapon.projectileRadius);
             if (victim >= 0) {
                 damageEnemy(victim, projectiles.damage[i], weapon.critChance, players[projectiles.owner[i]]);
-                projectiles.remove(i, tick);
+                removeProjectile(i, GameEvent.ProjectileDespawned.HIT);
                 continue;
             }
             float x1 = x0 + dirX * stepLength;
             float y1 = y0 + dirY * stepLength;
             if (Math.abs(x1) > arenaHalfSize || Math.abs(y1) > arenaHalfSize) {
-                projectiles.remove(i, tick);
+                removeProjectile(i, GameEvent.ProjectileDespawned.OUT_OF_ARENA);
                 continue;
             }
             projectiles.posX[i] = x1;
@@ -844,6 +965,11 @@ public final class World {
 
     public int tick() {
         return tick;
+    }
+
+    /** Скільки пострілів перевірено по минулому стану світу (метрика для експерименту lag compensation). */
+    public long compensatedShots() {
+        return compensatedShots;
     }
 
     public int runningTicks() {

@@ -2,7 +2,7 @@
 
 Кооперативна top-down survivors-like гра на 2–4 гравці з **авторитетним Java-сервером** і Unity-клієнтом. Головна мета проєкту — не стільки сама гра, скільки **дослідження та порівняння методів синхронізації ігрового стану**: client-side prediction, reconciliation, interpolation, lag compensation, delta compression, quantization, interest management.
 
-> **Статус:** Phase 2 — інфраструктура серверної частини готова (каркаси, збірка, Docker). Ігрової логіки ще немає. Див. [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
+> **Статус:** серверна частина готова до Phase 6 включно — повна кооперативна гра і всі техніки оптимізації реплікації, перевірені ботами. Unity-клієнт, backend і експерименти — попереду. Див. [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md), а що де лежить — [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md).
 
 ## Компоненти
 
@@ -21,6 +21,7 @@
 
 | Документ | Зміст |
 |---|---|
+| [PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md) | Путівник по репозиторію: що де лежить і за що відповідає |
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Загальна архітектура, потоки даних, структура репозиторію, ризики |
 | [ADR.md](docs/ADR.md) | Architecture Decision Records — обґрунтування ключових рішень |
 | [NETWORK_PROTOCOL.md](docs/NETWORK_PROTOCOL.md) | Бінарний UDP-протокол, формати пакетів, надійність |
@@ -94,6 +95,56 @@ docker compose ps             # усі сервіси мають бути (healt
 Матч за замовчуванням триває 10 хвилин після 3-секундного відліку, хвиля — 60 с. Для швидкої перевірки цілого матчу можна вкоротити: `SURVIVORS_MATCH_DURATION_SECONDS=60`, `SURVIVORS_SPAWNING_WAVE_SECONDS=15`. Для експериментів із мережею зручний режим зі сталою кількістю ворогів і невразливими гравцями: `SURVIVORS_SPAWNING_MODE=frozen`, `SURVIVORS_SPAWNING_FROZEN_ENEMIES=400`, `SURVIVORS_MATCH_INVULNERABLE_PLAYERS=true`.
 
 Будь-який параметр конфігурації можна перевизначити змінною середовища `SURVIVORS_<СЕКЦІЯ>_<КЛЮЧ>`, напр. `SURVIVORS_SIMULATION_TICK_RATE=60`, `SURVIVORS_REPLICATION_MODE=delta`. Повний перелік — [server-defaults.yaml](game-server/src/main/resources/server-defaults.yaml).
+
+## Як перевірити, що сервер працює
+
+Кириличний шлях заважає Gradle, тому спершу (один раз після перезавантаження) — віртуальний диск і перехід на нього:
+
+```powershell
+subst W: "E:\Дипломний проект"
+```
+
+```powershell
+Set-Location W:\
+```
+
+**1. Автоматичні тести** — найповніша перевірка: протокол, правила гри, реплікація, а також справжній сервер із ботами через UDP при 50 мс затримки і 5 % втрат (зокрема повний матч від відліку до `MATCH_END` і всі техніки Phase 6 разом). Потрібен запущений Docker (тести backend використовують Testcontainers). Займає 2–3 хвилини; має закінчитися `BUILD SUCCESSFUL`.
+
+```powershell
+.\gradlew.bat build
+```
+
+**2. Сервер у Docker + боти.** Ключі генеруються один раз; далі піднімаємо сервіси, перевіряємо здоров'я і запускаємо ботів:
+
+```powershell
+.\gradlew.bat :load-testing:run --args="gen-keys"
+```
+
+```powershell
+docker compose up -d --build
+```
+
+```powershell
+docker compose ps
+```
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8081/health
+```
+
+```powershell
+.\gradlew.bat :load-testing:run --args="bots --count 3 --seconds 60 --latency 50 --jitter 5 --loss 3"
+```
+
+Що має бути у звіті ботів: усі `CONNECTED`; `snaps` росте приблизно на 15 за секунду; `rtt` ≈ 2 × latency + кілька мс; `enemies` > 0 після відліку; `kills` і `lvl` ростуть. Журнал сервера — `docker compose logs game-server` (фази матчу, хвилі, підсумок); метрики — CSV у `metrics/`.
+
+**3. Режими реплікації (Phase 6).** Сервер локально з потрібними прапорцями (змінні середовища підхоплює `gradlew run`), а в другому терміналі — ті самі боти:
+
+```powershell
+$env:SURVIVORS_REPLICATION_MODE="delta"; $env:SURVIVORS_REPLICATION_QUANTIZATION="true"; $env:SURVIVORS_REPLICATION_INTEREST="grid"; $env:SURVIVORS_REPLICATION_PRIORITY="accumulator"; $env:SURVIVORS_REPLICATION_PROJECTILES="events"; $env:SURVIVORS_REPLICATION_LAG_COMPENSATION="true"; .\gradlew.bat :game-server:run
+```
+
+Якщо контейнер game-server теж запущений, спершу зупиніть його (`docker compose stop game-server`), бо обидва слухають порт 7777. Порівнюйте поле `in=` у звіті ботів: з усіма техніками трафік у кілька разів менший, ніж у режимі `full`.
 
 ## Паритет руху з клієнтом
 

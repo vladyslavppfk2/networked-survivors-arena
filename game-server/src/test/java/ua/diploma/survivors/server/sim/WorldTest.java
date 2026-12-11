@@ -15,6 +15,7 @@ import ua.diploma.survivors.protocol.message.SnapshotMessage.EnemyState;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.PickupState;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.PlayerState;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.ProjectileState;
+import ua.diploma.survivors.protocol.replication.Quantization;
 import ua.diploma.survivors.server.config.ServerConfig;
 import ua.diploma.survivors.server.config.ServerConfig.SpawnMode;
 import ua.diploma.survivors.server.sim.combat.Weapon;
@@ -176,6 +177,61 @@ class WorldTest {
 
         assertThat(world.enemies().hp[near]).isEqualTo(EnemyArchetype.BRUTE.baseHp - Weapon.AURA.damage);
         assertThat(world.enemies().hp[far]).isEqualTo(EnemyArchetype.BRUTE.baseHp);
+    }
+
+    @Test
+    void projectileEventsLetClientReproduceServerTrajectory() {
+        world.addPlayer(0, 0.123f, -0.456f);
+        InputCommand[] fireNorthEast = {new InputCommand(0, 0, 500, InputCommand.FIRE, 0), null, null, null};
+        world.step(fireNorthEast);
+        GameEvent.ProjectileSpawned spawned = (GameEvent.ProjectileSpawned) world.events().stream()
+                .filter(GameEvent.ProjectileSpawned.class::isInstance).findFirst().orElseThrow();
+        assertThat(spawned.direction()).isEqualTo(500);
+        // Старт — на сітці протоколу, тож подія переносить його без втрат.
+        assertThat(Quantization.snapPosition(spawned.originX())).isEqualTo(spawned.originX());
+
+        // Клієнт рахує позицію за формулою з події — і отримує те саме, що сервер.
+        float angle = Quantization.dequantizeAngle(spawned.direction(), InputCommand.AIM_BITS);
+        int slot = spawned.slot();
+        List<GameEvent> later = new ArrayList<>();
+        for (int t = 0; t < 10; t++) {
+            int ticks = world.tick() - spawned.spawnTick();
+            float expectedX = spawned.originX() + (float) Math.cos(angle) * Weapon.BOLT.projectileSpeed / 30f * ticks;
+            float expectedY = spawned.originY() + (float) Math.sin(angle) * Weapon.BOLT.projectileSpeed / 30f * ticks;
+            assertThat(world.projectiles().posX[slot]).isCloseTo(expectedX, within(1e-3f));
+            assertThat(world.projectiles().posY[slot]).isCloseTo(expectedY, within(1e-3f));
+            world.step(IDLE);
+            later.addAll(world.events());
+        }
+        for (int t = 0; t < 60; t++) {
+            world.step(IDLE);
+            later.addAll(world.events());
+        }
+        assertThat(later).contains(new GameEvent.ProjectileDespawned(slot, GameEvent.ProjectileDespawned.EXPIRED));
+    }
+
+    @Test
+    void lagCompensationHitsWhereShooterSawTheEnemy() {
+        // Ворог біжить на північ, до гравця 1, і перетинає промінь стрільця (гравець 0, ціль — схід)
+        // лише на самому початку. Через 6 тіків він уже на 0,84 м північніше — по поточних позиціях
+        // лазер промахується, а з компенсацією влучає туди, де стрілець бачив ворога.
+        assertThat(laserDamageAfterRunnerMoved(false)).isZero();
+        assertThat(laserDamageAfterRunnerMoved(true)).isPositive();
+    }
+
+    private static float laserDamageAfterRunnerMoved(boolean lagCompensation) {
+        World w = new World(SIMULATION, NO_SPAWNING, RULES, 1, WorldListener.NONE, lagCompensation);
+        onlyWeapon(w.addPlayer(0, 0, 0), Weapon.LASER);
+        w.addPlayer(1, 8, 6);
+        int runner = w.enemies().spawn(EnemyArchetype.RUNNER, 8, 0, 0);
+        stepTicks(w, 6);
+        // Клієнт бачив снапшот тіку 1 — тоді ворог був на 0,14 м від променя.
+        int[] viewTicks = {1, 1, 0, 0};
+        w.step(FIRE_EAST, viewTicks);
+        if (lagCompensation) {
+            assertThat(w.compensatedShots()).isEqualTo(1);
+        }
+        return EnemyArchetype.RUNNER.baseHp - w.enemies().hp[runner];
     }
 
     // ------------------------------------------------------------------------------------

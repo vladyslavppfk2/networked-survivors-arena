@@ -35,7 +35,6 @@ import ua.diploma.survivors.protocol.message.PingMessages.Pong;
 import ua.diploma.survivors.protocol.message.ReliableMessage;
 import ua.diploma.survivors.protocol.message.ReliableMessageType;
 import ua.diploma.survivors.protocol.message.SnapshotFragments;
-import ua.diploma.survivors.protocol.message.SnapshotMessage;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.EnemyState;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.PickupState;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.PlayerState;
@@ -51,6 +50,10 @@ import ua.diploma.survivors.server.metrics.MetricsSink;
 import ua.diploma.survivors.server.network.PacketSender;
 import ua.diploma.survivors.server.session.ClientSession;
 import ua.diploma.survivors.server.session.ConnectionTable;
+import ua.diploma.survivors.protocol.replication.SnapshotFormat;
+import ua.diploma.survivors.protocol.replication.WorldView;
+import ua.diploma.survivors.server.config.ServerConfig.ProjectileReplication;
+import ua.diploma.survivors.server.replication.ClientReplicator;
 import ua.diploma.survivors.server.sim.World;
 import ua.diploma.survivors.server.sim.WorldListener;
 import ua.diploma.survivors.server.sim.player.PlayerEntity;
@@ -102,6 +105,10 @@ public final class Match {
     private final ClientSession[] sessions = new ClientSession[MAX_PLAYERS];
     private final World world;
     private final InputCommand[] tickCommands = new InputCommand[MAX_PLAYERS];
+    private final int[] tickViewTicks = new int[MAX_PLAYERS];
+    /** Вид усього світу на поточний снапшот — будується раз на тік і ділиться між клієнтами. */
+    private final WorldView worldView = new WorldView(256);
+    private final SnapshotFormat snapshotFormat;
     private final PacketBuilder packet = new PacketBuilder();
     /** Сюди кодується снапшот цілком, перш ніж вирішити: один пакет чи кілька фрагментів. */
     private final byte[] snapshotBuffer = new byte[SnapshotFragments.MAX_SNAPSHOT_SIZE];
@@ -140,7 +147,8 @@ public final class Match {
         this.tickNanos = 1_000_000_000L / config.simulation().tickRate();
         this.timeoutNanos = config.network().connectionTimeoutMs() * 1_000_000L;
         this.world = new World(config.simulation(), config.spawning(), config.match(), random.nextLong(),
-                new WorldEvents());
+                new WorldEvents(), config.replication().lagCompensation());
+        this.snapshotFormat = ClientReplicator.formatOf(config.replication());
         this.thread = Thread.ofPlatform().name("match-" + id.toString().substring(0, 8)).unstarted(this::run);
     }
 
@@ -267,16 +275,24 @@ public final class Match {
         for (int slot = 0; slot < MAX_PLAYERS; slot++) {
             ClientSession session = sessions[slot];
             tickCommands[slot] = session == null ? null : session.inputs.next();
+            tickViewTicks[slot] = session == null ? 0 : session.inputs.currentViewTick();
         }
         // Команди з буфера беремо в будь-якій фазі — інакше під час відліку вони накопичились би
         // і після старту гравець «виконав» би все, що натискав, поки чекав.
         if (phase == MatchPhase.RUNNING) {
-            world.step(tickCommands);
+            world.step(tickCommands, tickViewTicks);
         } else {
             world.idle();
         }
         // Події тіку однакові для всіх — кожен клієнт отримає їх у своїх снапшотах.
+        // Події снарядів потрібні лише в режимі projectiles: events — інакше снаряди і так
+        // ідуть станом, і події були б зайвим трафіком.
+        boolean projectileEvents = config.replication().projectiles() == ProjectileReplication.EVENTS;
         for (GameEvent event : world.events()) {
+            if (!projectileEvents && (event instanceof GameEvent.ProjectileSpawned
+                    || event instanceof GameEvent.ProjectileDespawned)) {
+                continue;
+            }
             for (ClientSession session : sessions) {
                 if (session != null) {
                     session.events.push(event);
@@ -444,6 +460,8 @@ public final class Match {
         }
 
         ClientSession session = new ClientSession(from, slot, newSessionKey(), token.userId(), token.displayName(), now);
+        session.replicator = new ClientReplicator(config.replication(), config.simulation().enemyCapacity(),
+                config.simulation().projectileCapacity(), config.simulation().pickupCapacity());
         sessions[slot] = session;
         PlayerEntity player = world.addPlayer(slot, spawnX(slot), spawnY(slot));
         if (!anyoneJoined) {
@@ -515,7 +533,10 @@ public final class Match {
         session.lastSnapshotTickAcked = Math.max(session.lastSnapshotTickAcked, input.lastSnapshotTick());
         session.events.acknowledge(session.lastSnapshotTickAcked);
         for (int i = 0; i < input.commands().size(); i++) {
-            session.inputs.add(input.firstCommandSeq() + i, input.commands().get(i));
+            InputCommand command = input.commands().get(i);
+            // Кожна команда знає, на скільки тіків раніше за «найновіший» клієнт бачив світ.
+            int viewTick = input.newestViewTick() - command.viewTickOffset();
+            session.inputs.add(input.firstCommandSeq() + i, command, viewTick);
         }
     }
 
@@ -549,13 +570,14 @@ public final class Match {
     // ------------------------------------------------------------------------------------
 
     private void sendSnapshots(long now) {
-        // Стан світу однаковий для всіх, тож збираємо його один раз. Різняться лише
-        // lastProcessedInput і події, які кожен клієнт підтверджує у власному темпі.
+        // Стан світу однаковий для всіх, тож збираємо і квантуємо його один раз. Далі кожен
+        // клієнт отримує свою версію: від свого baseline, зі своєю зоною інтересу і подіями.
         snapshotPlayers.clear();
         snapshotEnemies.clear();
         snapshotProjectiles.clear();
         snapshotPickups.clear();
         world.collectState(snapshotPlayers, snapshotEnemies, snapshotProjectiles, snapshotPickups);
+        worldView.fill(snapshotFormat, snapshotEnemies, snapshotProjectiles, snapshotPickups);
         int tick = world.tick();
 
         for (ClientSession session : sessions) {
@@ -564,12 +586,11 @@ public final class Match {
             }
             snapshotEvents.clear();
             int eventFrom = session.events.collect(tick, snapshotEvents, MAX_EVENTS_PER_SNAPSHOT);
-            SnapshotMessage snapshot = new SnapshotMessage(tick, 0, session.inputs.lastProcessed(), eventFrom,
-                    snapshotPlayers, snapshotEnemies, snapshotProjectiles, snapshotPickups, snapshotEvents);
             int length;
             try {
                 BitWriter bits = new BitWriter(snapshotBuffer, 0, snapshotBuffer.length);
-                snapshot.write(bits);
+                session.replicator.write(bits, tick, session.inputs.lastProcessed(), session.lastSnapshotTickAcked,
+                        worldView, snapshotPlayers, session.clientIndex, snapshotEvents, eventFrom);
                 length = bits.flush();
             } catch (ProtocolException tooBig) {
                 // Світ не влазить навіть у 64 фрагменти. Для режиму full це межа протоколу —

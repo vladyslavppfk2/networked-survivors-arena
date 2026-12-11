@@ -2,6 +2,7 @@ package ua.diploma.survivors.server.session;
 
 import java.net.InetSocketAddress;
 import java.util.UUID;
+import ua.diploma.survivors.server.replication.ClientReplicator;
 import ua.diploma.survivors.protocol.transport.ReceivedPacketTracker;
 import ua.diploma.survivors.protocol.transport.ReliableChannel;
 import ua.diploma.survivors.protocol.transport.SentPacketLog;
@@ -26,6 +27,8 @@ public final class ClientSession {
     public final ReliableChannel reliable = new ReliableChannel();
     public final InputBuffer inputs = new InputBuffer();
     public final EventQueue events = new EventQueue();
+    /** Збирає снапшоти саме для цього клієнта (baseline, зона інтересу, пріоритети). Задає матч. */
+    public ClientReplicator replicator;
 
     /** Коли востаннє чули хоч щось валідне — для таймауту. */
     public long lastReceivedNanos;

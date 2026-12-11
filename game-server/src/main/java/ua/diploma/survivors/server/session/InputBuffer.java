@@ -28,6 +28,9 @@ public final class InputBuffer {
 
     private final InputCommand[] commands = new InputCommand[CAPACITY];
     private final int[] sequences = new int[CAPACITY];
+    /** Який тік світу бачив гравець, коли створював команду, — для lag compensation. */
+    private final int[] viewTicks = new int[CAPACITY];
+    private int currentViewTick;
     private int lastProcessed;
     private int newestReceived;
     private InputCommand current = InputCommand.IDLE;
@@ -39,6 +42,10 @@ public final class InputBuffer {
     }
 
     public void add(int sequence, InputCommand command) {
+        add(sequence, command, 0);
+    }
+
+    public void add(int sequence, InputCommand command, int viewTick) {
         // Уже виконані й підозріло далекі (клієнт бреше або збився) — ігноруємо.
         if (sequence <= lastProcessed || sequence > lastProcessed + CAPACITY) {
             return;
@@ -46,6 +53,7 @@ public final class InputBuffer {
         int slot = sequence % CAPACITY;
         sequences[slot] = sequence;
         commands[slot] = command;
+        viewTicks[slot] = viewTick;
         newestReceived = Math.max(newestReceived, sequence);
     }
 
@@ -61,12 +69,18 @@ public final class InputBuffer {
         if (sequences[slot] == wanted) {
             lastProcessed = wanted;
             current = commands[slot];
+            currentViewTick = viewTicks[slot];
             return current;
         }
         if (newestReceived > 0) {
             missedTicks++;
         }
         return current.withoutButtons();
+    }
+
+    /** Тік огляду для команди, яку щойно повернув {@link #next()}. */
+    public int currentViewTick() {
+        return currentViewTick;
     }
 
     /** Номер останньої виконаної команди — іде клієнту в снапшоті для reconciliation. */

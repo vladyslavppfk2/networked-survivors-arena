@@ -1,14 +1,13 @@
 package ua.diploma.survivors.protocol.message;
 
-import java.util.ArrayList;
 import java.util.List;
-import ua.diploma.survivors.protocol.ProtocolException;
-import ua.diploma.survivors.protocol.bits.BitReader;
-import ua.diploma.survivors.protocol.bits.BitWriter;
-import ua.diploma.survivors.protocol.bits.IndexDelta;
 
 /**
- * Знімок світу для одного клієнта (NETWORK_PROTOCOL.md §5), базовий режим {@code full}.
+ * Знімок світу, як його бачить клієнт (NETWORK_PROTOCOL.md §5): уже розібраний і, в delta-режимі,
+ * доповнений даними з baseline. Кодування на дріт і назад — у {@code replication.SnapshotCodec}.
+ *
+ * <p>Нижче — формат часів Phase 4–5, коли був лише режим {@code full}. Актуальний формат
+ * (з квантизацією, delta і подіями перед сутностями) описано в {@code SnapshotCodec}.
  *
  * <pre>
  * заголовок:  serverTick 32 | baselineTick 32 | lastProcessedInput 32 | eventFrom 16
@@ -43,10 +42,6 @@ public record SnapshotMessage(
     public static final int MAX_EVENTS = 255;
     public static final int MAX_ENTITIES = 0xFFFF;
 
-    /** Код операції запису сутності (§5.3). Поки використовується лише FULL. */
-    public static final int OP_FULL = 0b11;
-    public static final int GENERATION_BITS = 6;
-    public static final int ARCHETYPE_BITS = 4;
 
     public SnapshotMessage {
         if (players.size() > MAX_PLAYERS) {
@@ -114,158 +109,5 @@ public record SnapshotMessage(
 
     /** Кристал досвіду на землі. Нерухомий; {@code value} — скільки XP дасть (1..15). */
     public record PickupState(int slot, int generation, int value, float posX, float posY) {
-    }
-
-    public void write(BitWriter w) {
-        w.writeBits(serverTick, 32);
-        w.writeBits(baselineTick, 32);
-        w.writeBits(lastProcessedInput, 32);
-        w.writeUnsigned(eventFrom, 16);
-
-        w.writeUnsigned(players.size(), 3);
-        for (PlayerState p : players) {
-            w.writeUnsigned(p.clientIndex(), 2);
-            w.writeUnsigned(p.entityId(), 16);
-            w.writeFloat(p.posX());
-            w.writeFloat(p.posY());
-            w.writeFloat(p.velX());
-            w.writeFloat(p.velY());
-            w.writeUnsigned(p.aimAngle(), InputCommand.AIM_BITS);
-            w.writeUnsigned(p.hp(), 10);
-            w.writeUnsigned(p.maxHp(), 10);
-            w.writeUnsigned(p.state(), 3);
-            w.writeUnsigned(p.level(), 6);
-            w.writeUnsigned(p.xp(), 16);
-            w.writeUnsigned(p.xpToNext(), 16);
-        }
-
-        w.writeUnsigned(enemies.size(), 16);
-        int previous = IndexDelta.START;
-        for (EnemyState e : enemies) {
-            IndexDelta.write(w, previous, e.slot());
-            previous = e.slot();
-            w.writeUnsigned(OP_FULL, 2);
-            w.writeUnsigned(e.generation(), GENERATION_BITS);
-            w.writeUnsigned(e.archetype(), ARCHETYPE_BITS);
-            w.writeFloat(e.posX());
-            w.writeFloat(e.posY());
-            w.writeFloat(e.heading());
-            w.writeUnsigned(Math.round(Math.clamp(e.hpFraction(), 0f, 1f) * 0xFFFF), 16);
-        }
-
-        w.writeUnsigned(projectiles.size(), 16);
-        previous = IndexDelta.START;
-        for (ProjectileState p : projectiles) {
-            IndexDelta.write(w, previous, p.slot());
-            previous = p.slot();
-            w.writeUnsigned(OP_FULL, 2);
-            w.writeUnsigned(p.generation(), GENERATION_BITS);
-            w.writeUnsigned(p.archetype(), ARCHETYPE_BITS);
-            w.writeFloat(p.posX());
-            w.writeFloat(p.posY());
-            w.writeFloat(p.heading());
-        }
-
-        w.writeUnsigned(pickups.size(), 16);
-        previous = IndexDelta.START;
-        for (PickupState p : pickups) {
-            IndexDelta.write(w, previous, p.slot());
-            previous = p.slot();
-            w.writeUnsigned(OP_FULL, 2);
-            w.writeUnsigned(p.generation(), GENERATION_BITS);
-            w.writeUnsigned(p.value(), 4);
-            w.writeFloat(p.posX());
-            w.writeFloat(p.posY());
-        }
-
-        w.writeUnsigned(events.size(), 8);
-        for (GameEvent event : events) {
-            event.write(w);
-        }
-    }
-
-    public static SnapshotMessage read(BitReader r) {
-        int serverTick = r.readBits(32);
-        int baselineTick = r.readBits(32);
-        int lastProcessedInput = r.readBits(32);
-        int eventFrom = r.readBits(16);
-
-        int playerCount = r.readBits(3);
-        if (playerCount > MAX_PLAYERS) {
-            throw new ProtocolException("bad player count " + playerCount);
-        }
-        List<PlayerState> players = new ArrayList<>(playerCount);
-        for (int i = 0; i < playerCount; i++) {
-            players.add(new PlayerState(
-                    r.readBits(2),
-                    r.readBits(16),
-                    r.readFloat(),
-                    r.readFloat(),
-                    r.readFloat(),
-                    r.readFloat(),
-                    r.readBits(InputCommand.AIM_BITS),
-                    r.readBits(10),
-                    r.readBits(10),
-                    r.readBits(3),
-                    r.readBits(6),
-                    r.readBits(16),
-                    r.readBits(16)));
-        }
-
-        int enemyCount = r.readBits(16);
-        List<EnemyState> enemies = new ArrayList<>(enemyCount);
-        int previous = IndexDelta.START;
-        for (int i = 0; i < enemyCount; i++) {
-            int slot = IndexDelta.read(r, previous);
-            previous = slot;
-            requireFullOp(r.readBits(2));
-            enemies.add(new EnemyState(slot,
-                    r.readBits(GENERATION_BITS),
-                    r.readBits(ARCHETYPE_BITS),
-                    r.readFloat(),
-                    r.readFloat(),
-                    r.readFloat(),
-                    r.readBits(16) / (float) 0xFFFF));
-        }
-
-        int projectileCount = r.readBits(16);
-        List<ProjectileState> projectiles = new ArrayList<>(projectileCount);
-        previous = IndexDelta.START;
-        for (int i = 0; i < projectileCount; i++) {
-            int slot = IndexDelta.read(r, previous);
-            previous = slot;
-            requireFullOp(r.readBits(2));
-            projectiles.add(new ProjectileState(slot,
-                    r.readBits(GENERATION_BITS),
-                    r.readBits(ARCHETYPE_BITS),
-                    r.readFloat(),
-                    r.readFloat(),
-                    r.readFloat()));
-        }
-
-        int pickupCount = r.readBits(16);
-        List<PickupState> pickups = new ArrayList<>(pickupCount);
-        previous = IndexDelta.START;
-        for (int i = 0; i < pickupCount; i++) {
-            int slot = IndexDelta.read(r, previous);
-            previous = slot;
-            requireFullOp(r.readBits(2));
-            pickups.add(new PickupState(slot, r.readBits(GENERATION_BITS), r.readBits(4), r.readFloat(), r.readFloat()));
-        }
-
-        int eventCount = r.readBits(8);
-        List<GameEvent> events = new ArrayList<>(eventCount);
-        for (int i = 0; i < eventCount; i++) {
-            events.add(GameEvent.read(r));
-        }
-        return new SnapshotMessage(serverTick, baselineTick, lastProcessedInput, eventFrom,
-                players, enemies, projectiles, pickups, events);
-    }
-
-    private static void requireFullOp(int op) {
-        if (op != OP_FULL) {
-            // Delta-операції з'являться в Phase 6; до того вони означають зіпсований або чужий пакет.
-            throw new ProtocolException("entity op " + op + " is not supported in full mode");
-        }
     }
 }

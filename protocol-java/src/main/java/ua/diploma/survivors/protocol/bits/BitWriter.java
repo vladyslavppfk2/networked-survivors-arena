@@ -84,6 +84,11 @@ public final class BitWriter {
         writeBits(Float.floatToRawIntBits(value), 32);
     }
 
+    /** Скільки біт уже записано. Потрібно, щоб рахувати, скільки ще влізе в бюджет снапшота. */
+    public int bitsWritten() {
+        return (position - start) * 8 + scratchBits;
+    }
+
     /**
      * Дописує останній неповний байт. Повертає, скільки байтів зайняв увесь записаний потік.
      */

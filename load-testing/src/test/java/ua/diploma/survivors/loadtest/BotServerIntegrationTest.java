@@ -156,6 +156,54 @@ class BotServerIntegrationTest {
         }
     }
 
+    /**
+     * Критерій Phase 6: усі техніки реплікації ввімкнені разом, 1000 ворогів, погана мережа.
+     * Снапшоти вміщуються в бюджет (без фрагментів), боти не розсинхронізуються (снапшотів
+     * без baseline — одиниці), бачать лише ворогів поблизу і отримують снаряди подіями.
+     */
+    @Test
+    void allReplicationTechniquesTogetherKeepBotsInSync() throws Exception {
+        Map<String, String> env = new HashMap<>();
+        env.put("SURVIVORS_REPLICATION_MODE", "delta");
+        env.put("SURVIVORS_REPLICATION_QUANTIZATION", "true");
+        env.put("SURVIVORS_REPLICATION_INTEREST", "grid");
+        env.put("SURVIVORS_REPLICATION_PRIORITY", "accumulator");
+        env.put("SURVIVORS_REPLICATION_PROJECTILES", "events");
+        env.put("SURVIVORS_REPLICATION_LAG_COMPENSATION", "true");
+        env.put("SURVIVORS_SPAWNING_MODE", "frozen");
+        env.put("SURVIVORS_SPAWNING_FROZEN_ENEMIES", "1000");
+        env.put("SURVIVORS_SPAWNING_SPAWN_PER_TICK", "200");
+        startServer(env);
+        List<byte[]> tokens = DevTokens.issueForNewMatch(keys.getPrivate(), 2, "bot");
+        try (BotClient first = new BotClient("bot-1", serverAddress, tokens.get(0), BAD_NETWORK);
+             BotClient second = new BotClient("bot-2", serverAddress, tokens.get(1), BAD_NETWORK)) {
+            first.start();
+            second.start();
+            awaitTrue("match is running", Duration.ofSeconds(15), () -> phaseOf(first) == MatchPhase.RUNNING);
+            awaitTrue("crowd arrives", Duration.ofSeconds(10), () ->
+                    first.lastSnapshot() != null && first.lastSnapshot().enemies().size() > 100);
+
+            long before = first.snapshotsReceived();
+            Thread.sleep(4_000);
+            long perSecond = (first.snapshotsReceived() - before) / 4;
+
+            assertThat(perSecond).as("one packet per snapshot, ~15/s minus loss").isBetween(11L, 16L);
+            assertThat(first.lastSnapshot().baselineTick()).as("delta from acknowledged baseline").isPositive();
+            assertThat(first.snapshotsWithoutBaseline() + second.snapshotsWithoutBaseline()).isLessThan(5);
+            assertThat(first.lastSnapshot().projectiles()).as("projectiles come as events").isEmpty();
+            assertThat(first.projectileSpawnEvents()).isPositive();
+            awaitTrue("bots kill enemies", Duration.ofSeconds(10), () -> first.kills() + second.kills() >= 3);
+
+            // Зона інтересу. Точну межу (22/26 м з гістерезисом) перевіряє ClientReplicatorTest; тут же
+            // частина позицій у клієнта трохи застаріла (бюджет: оновлення чекають черги), а бот тим
+            // часом відійшов, тож перевіряємо грубо — далеких ворогів клієнт не бачить зовсім.
+            SnapshotMessage snapshot = first.lastSnapshot();
+            SnapshotMessage.PlayerState me = myState(first);
+            assertThat(snapshot.enemies()).allSatisfy(e ->
+                    assertThat(Math.hypot(e.posX() - me.posX(), e.posY() - me.posY())).isLessThan(40.0));
+        }
+    }
+
     /** Цілий матч на 12 секунд із хвилями по 4 секунди: від відліку до прощального DISCONNECT. */
     @Test
     void shortMatchRunsToVictoryAndEnds() throws Exception {
