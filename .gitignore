@@ -1,0 +1,62 @@
+# Secrets
+.env
+dev-keys/
+*.pem
+*.key
+!**/test-keys/*.pem
+
+# Gradle / Java
+.gradle/
+build/
+out/
+!gradle/wrapper/gradle-wrapper.jar
+*.class
+*.log
+hs_err_pid*
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.vs/
+*.DotSettings.user
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Game server runtime output
+game-server/pending-results/
+metrics/
+
+# Experiments (raw results are large; commit only curated summaries)
+experiments/results/*
+!experiments/results/.gitkeep
+
+# Python
+__pycache__/
+.venv/
+
+# Unity (unity-client/)
+unity-client/[Ll]ibrary/
+unity-client/[Tt]emp/
+unity-client/[Oo]bj/
+unity-client/[Bb]uild/
+unity-client/[Bb]uilds/
+unity-client/[Ll]ogs/
+unity-client/[Uu]ser[Ss]ettings/
+unity-client/[Mm]emoryCaptures/
+unity-client/*.csproj
+unity-client/*.sln
+unity-client/*.pidb
+unity-client/*.booproj
+unity-client/*.svd
+unity-client/*.pdb
+unity-client/*.mdb
+unity-client/*.opendb
+unity-client/*.VC.db
+unity-client/crashlytics-build.properties
+
+# .NET test project
+bin/
+obj/

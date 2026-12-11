@@ -1,0 +1,53 @@
+# Локальне середовище: PostgreSQL + Backend API + Game Server.
+# Unity-клієнт запускається окремо. Перед першим запуском: скопіюйте .env.example у .env.
+name: networked-survivors
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-survivors}
+      POSTGRES_USER: ${POSTGRES_USER:-survivors}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-survivors}
+      DB_USER: ${POSTGRES_USER:-survivors}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Навмисно без depends_on: backend — game server працює незалежно від REST/БД (ADR-006).
+  game-server:
+    build:
+      context: .
+      dockerfile: game-server/Dockerfile
+    environment:
+      SURVIVORS_BACKEND_BASE_URL: http://backend:8080
+      LOG_LEVEL: ${GAME_SERVER_LOG_LEVEL:-INFO}
+    volumes:
+      # Публічний ключ для перевірки connect token-ів. Згенерувати: gradlew :load-testing:run --args="gen-keys"
+      # (у Phase 7 ключ видаватиме backend).
+      - ./dev-keys/connect-token-public.key:/app/dev-keys/connect-token-public.key:ro
+    ports:
+      - "${GAME_SERVER_UDP_PORT:-7777}:7777/udp"
+      - "127.0.0.1:${GAME_SERVER_ADMIN_PORT:-8081}:8081"
+
+volumes:
+  pgdata:

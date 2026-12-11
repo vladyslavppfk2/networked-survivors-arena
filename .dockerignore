@@ -1,0 +1,14 @@
+.git
+.gradle
+**/build
+**/.gradle
+.idea
+.vscode
+.env
+dev-keys
+unity-client
+docs
+experiments
+analysis
+metrics
+*.md
