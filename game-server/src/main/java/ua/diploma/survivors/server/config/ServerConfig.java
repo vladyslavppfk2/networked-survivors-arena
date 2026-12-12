@@ -164,7 +164,21 @@ public record ServerConfig(
     public record Auth(String publicKeyFile) {
     }
 
-    public record Backend(String baseUrl) {
+    /**
+     * @param secret            спільний з backend-ом секрет; порожній — звіти вимкнено
+     * @param pendingResultsDir де чекають звіти, які ще не вдалося доставити
+     */
+    public record Backend(String baseUrl, String secret, String pendingResultsDir) {
+
+        public boolean enabled() {
+            return !secret.isEmpty();
+        }
+
+        /** Секрет не має потрапити в лог разом з рештою конфігурації. */
+        @Override
+        public String toString() {
+            return "Backend[baseUrl=" + baseUrl + ", enabled=" + enabled() + "]";
+        }
     }
 
     public record Metrics(boolean enabled, String outputDir) {

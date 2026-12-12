@@ -44,6 +44,7 @@ import ua.diploma.survivors.protocol.packet.PacketBuilder;
 import ua.diploma.survivors.protocol.packet.PacketHeader;
 import ua.diploma.survivors.protocol.packet.PacketReader;
 import ua.diploma.survivors.protocol.token.ConnectToken;
+import ua.diploma.survivors.server.backend.MatchReporter;
 import ua.diploma.survivors.server.config.ServerConfig;
 import ua.diploma.survivors.server.metrics.MatchMetrics;
 import ua.diploma.survivors.server.metrics.MetricsSink;
@@ -96,6 +97,7 @@ public final class Match {
     private final ConnectionTable connections;
     private final Consumer<Match> onClosed;
     private final MetricsSink metricsSink;
+    private final MatchReporter reporter;
     private final ConcurrentLinkedQueue<MatchEvent> inbox = new ConcurrentLinkedQueue<>();
     private final Thread thread;
     private volatile boolean running = true;
@@ -127,7 +129,7 @@ public final class Match {
     private boolean anyoneJoined;
     private int firstJoinTick;
     private int lastWaveStartTick;
-    /** Підсумок матчу; з'являється при переході в ENDED. Знадобиться для звіту в backend (Phase 7). */
+    /** Підсумок матчу; з'являється разом зі звітом у backend і далі не змінюється. */
     private MatchEnd result;
     /** Підсумки показано і витримано паузу — можна закриватися. */
     private boolean finished;
@@ -136,13 +138,14 @@ public final class Match {
     private int lastSequence;
 
     Match(UUID id, List<UUID> roster, ServerConfig config, PacketSender sender,
-          ConnectionTable connections, MetricsSink metricsSink, Consumer<Match> onClosed) {
+          ConnectionTable connections, MetricsSink metricsSink, MatchReporter reporter, Consumer<Match> onClosed) {
         this.id = id;
         this.roster = List.copyOf(roster);
         this.config = config;
         this.sender = sender;
         this.connections = connections;
         this.metricsSink = metricsSink;
+        this.reporter = reporter;
         this.onClosed = onClosed;
         this.tickNanos = 1_000_000_000L / config.simulation().tickRate();
         this.timeoutNanos = config.network().connectionTimeoutMs() * 1_000_000L;
@@ -309,12 +312,6 @@ public final class Match {
         if (now - emptySinceNanos <= limit) {
             return false;
         }
-        if (result == null && anyoneJoined) {
-            // Усі пішли і не повернулись — матч перервано. Сказати про це вже нікому,
-            // але підсумок потрібен для звіту.
-            result = world.results(Outcome.ABORTED, runningMillis());
-            log.info("Match {} aborted: everyone left", id);
-        }
         return true;
     }
 
@@ -373,12 +370,18 @@ public final class Match {
     }
 
     private void endMatch(Outcome outcome) {
-        result = world.results(outcome, runningMillis());
+        // Звітуємо одразу, не чекаючи, поки матч закриється: лобі має відкритись для наступної гри.
+        report(outcome);
         setPhase(MatchPhase.ENDED);
         broadcastReliable(ReliableMessageType.MATCH_END, result.encode());
         log.info("Match {} ended: {} after {} s, wave {}, {} of {} enemies killed", id, outcome,
                 result.durationMillis() / 1000, result.wavesReached(), result.totalEnemiesKilled(),
                 result.totalEnemiesSpawned());
+    }
+
+    private void report(Outcome outcome) {
+        result = world.results(outcome, runningMillis());
+        reporter.matchEnded(id, roster, result);
     }
 
     private long runningMillis() {
@@ -467,6 +470,7 @@ public final class Match {
         if (!anyoneJoined) {
             anyoneJoined = true;
             firstJoinTick = world.tick();
+            reporter.matchStarted(id);
         }
         sendConnectAccept(session);
 
@@ -725,6 +729,12 @@ public final class Match {
 
     private void close(DisconnectReason reason) {
         closed = true;
+        if (result == null && anyoneJoined) {
+            // Усі пішли, сервер вимикають або матч впав. Гравцям казати вже нічого,
+            // але backend має знати, що матч не триватиме вічно.
+            report(Outcome.ABORTED);
+            log.info("Match {} aborted", id);
+        }
         long now = System.nanoTime();
         for (ClientSession session : sessions) {
             if (session != null) {

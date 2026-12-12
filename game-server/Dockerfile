@@ -12,8 +12,8 @@ RUN useradd --system --create-home --uid 10001 survivors
 WORKDIR /app
 COPY --from=build /src/game-server/build/install/game-server/ /app/
 COPY game-server/config/server.yaml /app/config/server.yaml
-# Папка для CSV з метриками; ключі не копіюються в образ — їх монтує docker-compose.
-RUN mkdir -p /app/metrics && chown survivors /app/metrics
+# Папки для CSV з метриками і недоставлених звітів; ключі не копіюються в образ — їх монтує docker-compose.
+RUN mkdir -p /app/metrics /app/pending-results && chown survivors /app/metrics /app/pending-results
 USER survivors
 ENV SURVIVORS_CONFIG=/app/config/server.yaml
 EXPOSE 7777/udp 8081/tcp

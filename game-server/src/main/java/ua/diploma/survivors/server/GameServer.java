@@ -11,6 +11,8 @@ import org.slf4j.LoggerFactory;
 import ua.diploma.survivors.protocol.ProtocolConstants;
 import ua.diploma.survivors.protocol.transport.NetworkConditioner;
 import ua.diploma.survivors.server.admin.AdminHttpServer;
+import ua.diploma.survivors.server.backend.HttpMatchReporter;
+import ua.diploma.survivors.server.backend.MatchReporter;
 import ua.diploma.survivors.server.config.ServerConfig;
 import ua.diploma.survivors.server.match.Match;
 import ua.diploma.survivors.server.match.MatchRegistry;
@@ -45,6 +47,7 @@ public final class GameServer implements AutoCloseable {
     private final NetworkConditioner inboundConditioner;
     private final NetworkConditioner outboundConditioner;
     private final MetricsSink metrics;
+    private final MatchReporter reporter;
     private final MatchRegistry matches;
     private final ConnectionTable connections = new ConnectionTable();
     private final PacketRouter router;
@@ -66,6 +69,11 @@ public final class GameServer implements AutoCloseable {
                 ? MetricsSink.toDirectory(Path.of(config.metrics().outputDir()))
                 : MetricsSink.disabled();
 
+        ServerConfig.Backend backend = config.backend();
+        this.reporter = backend.enabled()
+                ? new HttpMatchReporter(backend.baseUrl(), backend.secret(), Path.of(backend.pendingResultsDir()))
+                : MatchReporter.NONE;
+
         // Транспорт створюємо першим, але запустимо лише в start() — коли router уже буде готовий.
         this.transport = new UdpTransport(new InetSocketAddress(net.bindAddress(), net.port()),
                 (from, data, length) -> inboundConditioner.process(data, 0, length,
@@ -74,7 +82,7 @@ public final class GameServer implements AutoCloseable {
         PacketSender sender = (data, length, to) -> outboundConditioner.process(data, 0, length,
                 (d, offset, len) -> transport.send(d, len, to));
 
-        this.matches = new MatchRegistry(config, sender, connections, metrics);
+        this.matches = new MatchRegistry(config, sender, connections, metrics, reporter);
         this.router = new PacketRouter(connectTokenKey, matches, connections, sender,
                 net.maxPacketsPerSecondPerAddress());
         this.admin = new AdminHttpServer(new InetSocketAddress(net.bindAddress(), net.adminPort()), this::healthJson);
@@ -92,6 +100,11 @@ public final class GameServer implements AutoCloseable {
                 config.simulation().tickRate(), config.simulation().snapshotRateHz(), config.replication());
         if (inboundConditioner.settings().latencyMillis() > 0 || inboundConditioner.settings().lossPercent() > 0) {
             log.warn("Network emulation is ON: {}", inboundConditioner.settings());
+        }
+        if (config.backend().enabled()) {
+            log.info("Match results are reported to {}", config.backend().baseUrl());
+        } else {
+            log.info("backend.secret is not set: match results are not reported");
         }
         if (metrics.enabled()) {
             log.info("Metrics are written to {}", metrics.file().toAbsolutePath());
@@ -134,6 +147,7 @@ public final class GameServer implements AutoCloseable {
         admin.close();
         // Спершу матчі: вони ще мають надіслати гравцям DISCONNECT через живий транспорт.
         matches.closeAll();
+        reporter.close();
         outboundConditioner.close();
         inboundConditioner.close();
         transport.close();

@@ -2,7 +2,7 @@
 
 Кооперативна top-down survivors-like гра на 2–4 гравці з **авторитетним Java-сервером** і Unity-клієнтом. Головна мета проєкту — не стільки сама гра, скільки **дослідження та порівняння методів синхронізації ігрового стану**: client-side prediction, reconciliation, interpolation, lag compensation, delta compression, quantization, interest management.
 
-> **Статус:** серверна частина готова до Phase 6 включно — повна кооперативна гра і всі техніки оптимізації реплікації, перевірені ботами. Unity-клієнт, backend і експерименти — попереду. Див. [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md), а що де лежить — [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md).
+> **Статус:** уся серверна частина готова (Phase 1–7): авторитетний game server з повною кооперативною грою і техніками оптимізації реплікації та backend з акаунтами, лобі й історією матчів. Перевірено ботами наскрізь — від реєстрації до результату в базі. Unity-клієнт і експерименти — попереду. Див. [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md), а що де лежить — [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md).
 
 ## Компоненти
 
@@ -49,22 +49,22 @@
 .\gradlew.bat build
 ```
 
-Запускає тести всіх модулів. Тест backend піднімає PostgreSQL через Testcontainers (потрібен запущений Docker; без нього тест пропускається).
+Запускає тести всіх модулів. Тести backend піднімають PostgreSQL через Testcontainers (потрібен запущений Docker; без нього вони пропускаються).
 
 ## Dev-ключі для connect token-ів
 
-Сервер пускає гравця лише з токеном, підписаним Ed25519-ключем (ADR-007). Поки backend не видає токени (Phase 7), їх підписують локальні dev-ключі. Один раз після клонування:
+Сервер пускає гравця лише з токеном, підписаним Ed25519-ключем (ADR-007). Токени видає backend при старті лобі, а для запусків без backend їх підписують самі боти тим самим ключем. Один раз після клонування:
 
 ```powershell
 .\gradlew.bat :load-testing:run --args="gen-keys"
 ```
 
-Ключі з'являться в `dev-keys/` (папка в `.gitignore`). Без них game server не стартує і підкаже цю команду.
+Ключі з'являться в `dev-keys/` (папка в `.gitignore`). Приватний ключ потрібен backend-у, публічний — game server-у; без них сервіси не стартують.
 
 ## Запуск через Docker Compose
 
 ```powershell
-Copy-Item .env.example .env   # і задайте POSTGRES_PASSWORD
+Copy-Item .env.example .env   # і задайте POSTGRES_PASSWORD, JWT_SECRET, GAME_SERVER_SECRET
 docker compose up -d --build
 docker compose ps             # усі сервіси мають бути (healthy)
 ```
@@ -138,7 +138,19 @@ Invoke-RestMethod http://127.0.0.1:8081/health
 
 Що має бути у звіті ботів: усі `CONNECTED`; `snaps` росте приблизно на 15 за секунду; `rtt` ≈ 2 × latency + кілька мс; `enemies` > 0 після відліку; `kills` і `lvl` ростуть. Журнал сервера — `docker compose logs game-server` (фази матчу, хвилі, підсумок); метрики — CSV у `metrics/`.
 
-**3. Режими реплікації (Phase 6).** Сервер локально з потрібними прапорцями (змінні середовища підхоплює `gradlew run`), а в другому терміналі — ті самі боти:
+**3. Уся система разом: backend + game server + база.** Ті самі боти, але з параметром `--backend` проходять шлях справжнього гравця: реєструються, входять, збираються в лобі, отримують квитки, грають, а наприкінці звіряють результат із бази. Щоб не чекати 10 хвилин, матч скорочуємо до 20 секунд:
+
+```powershell
+$env:MATCH_DURATION_SECONDS="20"; docker compose up -d --build --wait
+```
+
+```powershell
+.\gradlew.bat :load-testing:run --args="bots --backend http://127.0.0.1:8080 --count 3 --seconds 32 --latency 40 --loss 3"
+```
+
+Для кожного бота має з'явитися рядок `saved match {... "outcome":"VICTORY" ...}` і `stats`. Якщо результату в базі немає, команда завершується з помилкою. Повернути звичайну тривалість: `Remove-Item Env:MATCH_DURATION_SECONDS` і знову `docker compose up -d`.
+
+**4. Режими реплікації (Phase 6).** Сервер локально з потрібними прапорцями (змінні середовища підхоплює `gradlew run`), а в другому терміналі — ті самі боти:
 
 ```powershell
 $env:SURVIVORS_REPLICATION_MODE="delta"; $env:SURVIVORS_REPLICATION_QUANTIZATION="true"; $env:SURVIVORS_REPLICATION_INTEREST="grid"; $env:SURVIVORS_REPLICATION_PRIORITY="accumulator"; $env:SURVIVORS_REPLICATION_PROJECTILES="events"; $env:SURVIVORS_REPLICATION_LAG_COMPENSATION="true"; .\gradlew.bat :game-server:run

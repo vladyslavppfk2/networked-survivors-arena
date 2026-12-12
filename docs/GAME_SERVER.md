@@ -25,7 +25,7 @@ game-server/src/main/java/ua/diploma/survivors/server/
 │   ├── InterestManager          # off | grid
 │   └── EventQueue               # події з eventSeq і підтвердженням
 ├── lagcomp/                     # PositionHistory (кільце), HitscanResolver
-├── persistence/                 # MatchResultReporter → backend (HTTP, async, retry)
+├── backend/                     # MatchReporter, HttpMatchReporter → backend (HTTP, async, retry)
 └── metrics/                     # TickTimer, NetCounters, MetricsSink (CSV/JSON)
 ```
 
@@ -132,7 +132,14 @@ MVP: рух до найближчого живого гравця + separation �
 
 ## 8. Персистентність результатів
 
-Після `MATCH_END` потік матчу формує незмінний `MatchResult` (record) і передає в `MatchResultReporter`. Той надсилає `POST /internal/matches/{id}/result` у віртуальному потоці з експоненційним retry (до 5 спроб); при остаточній невдачі — запис у локальний файл `pending-results/` для подальшої дорепортації. Потік матчу на це не чекає.
+Коли заходить перший гравець, матч повідомляє backend (`POST /internal/matches/{id}/started`), а в момент завершення передає незмінний `MatchEnd` у `MatchReporter`. Потік матчу на мережу й диск не чекає: усе робить віртуальний потік у `HttpMatchReporter`.
+
+1. Звіт записується у `pending-results/<matchId>.json`.
+2. `POST /internal/matches/{id}/result` — до 5 спроб з паузами 1, 2, 4, 8 с.
+3. Backend прийняв (2xx) — файл видаляється. Відмовив остаточно (400, 404, 409, 422) — звіт пишеться в лог і теж видаляється: повтор не допоможе.
+4. Backend недоступний (або 401/5xx) — файл лишається; папка обходиться при старті сервера і далі щохвилини.
+
+Повтори безпечні: backend розпізнає вже прийнятий звіт. Якщо всі вийшли, сервер вимикають або матч упав, надсилається звіт з результатом `ABORTED`. Матчі з dev-токенами backend не знає і відповідає 404 — це нормально. Без `backend.secret` звітування вимкнено.
 
 ## 9. Метрики
 

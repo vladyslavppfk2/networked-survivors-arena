@@ -9,7 +9,7 @@
 ├── protocol-java/      спільна бібліотека протоколу (сервер і боти)
 ├── game-server/        авторитетний ігровий сервер (UDP, симуляція, реплікація)
 ├── load-testing/       боти: генератор ключів, видача тестових токенів, навантаження
-├── backend/            Spring Boot (поки каркас; акаунти, лобі, результати — Phase 7)
+├── backend/            Spring Boot: акаунти, лобі, квитки на матч, результати і статистика
 ├── shared-protocol/    те, що мусить бути однаковим у Java і C#: версія протоколу, еталонні вектори
 ├── experiments/        сценарії експериментів (scenarios/) і сирі результати (results/, у git не йдуть)
 ├── docs/               уся документація
@@ -88,6 +88,7 @@ Unity-клієнт з'явиться в `unity-client/` (правила `.gitign
 | `Main` | команди `gen-keys` (dev-ключі), `bots` (запуск N ботів зі звітом щосекунди) |
 | `BotClient` | повноцінний клієнт без графіки: handshake, INPUT, розбір снапшотів (зокрема delta), надійні повідомлення, вибір апгрейдів |
 | `DevTokens` | видача тестових connect token-ів замість backend |
+| `BackendClient` | наскрізна перевірка: акаунти → лобі → квитки → результат у базі (`bots --backend URL`) |
 
 ## 5. Тести
 
@@ -111,7 +112,7 @@ Unity-клієнт з'явиться в `unity-client/` (правила `.gitign
 | [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md) | специфікація протоколу (байти на дроті) |
 | [NETWORK_SYNCHRONIZATION.md](NETWORK_SYNCHRONIZATION.md) | prediction, інтерполяція, lag compensation |
 | [GAME_SERVER.md](GAME_SERVER.md) | внутрішня будова сервера і стан реалізації |
-| [BACKEND_API.md](BACKEND_API.md), [DATABASE.md](DATABASE.md) | REST API і схема БД (Phase 7) |
+| [BACKEND_API.md](BACKEND_API.md), [DATABASE.md](DATABASE.md) | REST API і схема БД |
 | [UNITY_CLIENT.md](UNITY_CLIENT.md) | архітектура клієнта |
 | [EXPERIMENTS.md](EXPERIMENTS.md), [PERFORMANCE.md](PERFORMANCE.md) | методика експериментів, перемикачі, метрики |
 | [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) | фази розробки і критерії готовності |

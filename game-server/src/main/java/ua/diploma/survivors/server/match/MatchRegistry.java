@@ -6,6 +6,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import ua.diploma.survivors.protocol.token.ConnectToken;
+import ua.diploma.survivors.server.backend.MatchReporter;
 import ua.diploma.survivors.server.config.ServerConfig;
 import ua.diploma.survivors.server.metrics.MetricsSink;
 import ua.diploma.survivors.server.network.PacketSender;
@@ -26,13 +27,16 @@ public final class MatchRegistry {
     private final PacketSender sender;
     private final ConnectionTable connections;
     private final MetricsSink metrics;
+    private final MatchReporter reporter;
     private final ConcurrentHashMap<UUID, Match> matches = new ConcurrentHashMap<>();
 
-    public MatchRegistry(ServerConfig config, PacketSender sender, ConnectionTable connections, MetricsSink metrics) {
+    public MatchRegistry(ServerConfig config, PacketSender sender, ConnectionTable connections, MetricsSink metrics,
+                         MatchReporter reporter) {
         this.config = config;
         this.sender = sender;
         this.connections = connections;
         this.metrics = metrics;
+        this.reporter = reporter;
     }
 
     /** Повертає існуючий матч або запускає новий; {@code null}, якщо сервер уже на межі. */
@@ -48,7 +52,8 @@ public final class MatchRegistry {
                 log.warn("Match limit {} reached, cannot create match {}", config.simulation().maxMatches(), id);
                 return null;
             }
-            Match match = new Match(id, token.roster(), config, sender, connections, metrics, this::onClosed);
+            Match match = new Match(id, token.roster(), config, sender, connections, metrics, reporter,
+                    this::onClosed);
             match.start();
             log.info("Match {} created for {} players", id, token.roster().size());
             return match;

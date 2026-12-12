@@ -51,6 +51,10 @@ auth:
 
 backend:
   baseUrl: http://localhost:8080
+  # Спільний з backend-ом секрет. Порожній — результати матчів нікуди не надсилаються.
+  # Задавайте змінною SURVIVORS_BACKEND_SECRET, а не тут: файл лежить у репозиторії.
+  secret: ""
+  pendingResultsDir: pending-results   # звіти, які ще не вдалося доставити
 
 metrics:
   enabled: true

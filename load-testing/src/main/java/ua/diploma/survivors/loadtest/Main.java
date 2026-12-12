@@ -2,11 +2,13 @@ package ua.diploma.survivors.loadtest;
 
 import java.net.InetSocketAddress;
 import java.security.PrivateKey;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import tools.jackson.databind.JsonNode;
 import ua.diploma.survivors.protocol.message.SnapshotMessage;
 import ua.diploma.survivors.protocol.token.Ed25519Keys;
 import ua.diploma.survivors.protocol.transport.NetworkConditioner;
@@ -21,6 +23,10 @@ import ua.diploma.survivors.protocol.transport.NetworkConditioner;
  * bots [--server 127.0.0.1:7777] [--count 2] [--seconds 30]
  *      [--latency 0] [--jitter 0] [--loss 0] [--seed 1]
  *     запустити N ботів в одному матчі і щосекунди друкувати їхній стан
+ *
+ * bots --backend http://127.0.0.1:8080 [--count 2] [--seconds 30] ...
+ *     те саме, але через backend: акаунти, лобі, квитки, а наприкінці — результат з бази.
+ *     Код виходу 1, якщо матч так і не з'явився в історії
  * </pre>
  *
  * Запуск через Gradle (з кореня репозиторію):
@@ -48,8 +54,6 @@ public final class Main {
     }
 
     private static void runBots(Map<String, String> options) throws Exception {
-        String[] hostPort = options.getOrDefault("server", "127.0.0.1:7777").split(":");
-        InetSocketAddress server = new InetSocketAddress(hostPort[0], Integer.parseInt(hostPort[1]));
         int count = Integer.parseInt(options.getOrDefault("count", "2"));
         int seconds = Integer.parseInt(options.getOrDefault("seconds", "30"));
         NetworkConditioner.Settings network = new NetworkConditioner.Settings(
@@ -59,9 +63,38 @@ public final class Main {
                 0,
                 Long.parseLong(options.getOrDefault("seed", "1")));
 
-        PrivateKey key = Ed25519Keys.readPrivate(DevTokens.DEFAULT_DIR.resolve(DevTokens.PRIVATE_FILE));
-        List<byte[]> tokens = DevTokens.issueForNewMatch(key, count, "bot");
+        String backendUrl = options.get("backend");
+        if (backendUrl == null) {
+            String[] hostPort = options.getOrDefault("server", "127.0.0.1:7777").split(":");
+            InetSocketAddress server = new InetSocketAddress(hostPort[0], Integer.parseInt(hostPort[1]));
+            PrivateKey key = Ed25519Keys.readPrivate(DevTokens.DEFAULT_DIR.resolve(DevTokens.PRIVATE_FILE));
+            play(server, DevTokens.issueForNewMatch(key, count, "bot"), seconds, network);
+            return;
+        }
 
+        try (BackendClient backend = new BackendClient(backendUrl)) {
+            List<BackendClient.Account> accounts = backend.registerAccounts(count);
+            List<BackendClient.Ticket> tickets = backend.startMatch(accounts);
+            System.out.println("Backend: " + count + " accounts registered, match started from a lobby");
+            play(tickets.getFirst().server(), tickets.stream().map(BackendClient.Ticket::connectToken).toList(),
+                    seconds, network);
+
+            for (BackendClient.Account account : accounts) {
+                // Якщо бої не дограли, сервер ще 10 с чекає на повернення гравців і лише тоді звітує.
+                JsonNode match = backend.awaitLastMatch(account, Duration.ofSeconds(20));
+                if (match == null) {
+                    System.out.println(account.username() + ": NO RESULT in the database");
+                    System.exit(1);
+                }
+                System.out.println(account.username() + ": saved match " + match);
+                System.out.println("  stats " + backend.get("players/" + account.userId() + "/stats", account));
+            }
+        }
+    }
+
+    private static void play(InetSocketAddress server, List<byte[]> tokens, int seconds,
+                             NetworkConditioner.Settings network) throws Exception {
+        int count = tokens.size();
         List<BotClient> bots = new ArrayList<>();
         for (int i = 0; i < count; i++) {
             BotClient bot = new BotClient("bot-" + (i + 1), server, tokens.get(i), network);
@@ -119,7 +152,7 @@ public final class Main {
         System.out.println("""
                 Usage:
                   gen-keys [--force]
-                  bots [--server host:port] [--count N] [--seconds S] [--latency MS] [--jitter MS] [--loss PCT] [--seed N]
+                  bots [--server host:port | --backend URL] [--count N] [--seconds S] [--latency MS] [--jitter MS] [--loss PCT] [--seed N]
                 """);
     }
 }

@@ -106,7 +106,10 @@ public final class ConfigLoader {
                         r.enumeration("replication.projectiles", ServerConfig.ProjectileReplication.class),
                         r.bool("replication.lagCompensation")),
                 new ServerConfig.Auth(r.str("auth.publicKeyFile")),
-                new ServerConfig.Backend(r.str("backend.baseUrl")),
+                new ServerConfig.Backend(
+                        r.str("backend.baseUrl"),
+                        r.optional("backend.secret"),
+                        r.str("backend.pendingResultsDir")),
                 new ServerConfig.Metrics(r.bool("metrics.enabled"), r.str("metrics.outputDir")));
     }
 
@@ -117,6 +120,11 @@ public final class ConfigLoader {
                 throw new ConfigException("Missing config value: " + key);
             }
             return value.trim();
+        }
+
+        String optional(String key) {
+            String value = values.get(key);
+            return value == null ? "" : value.trim();
         }
 
         int integer(String key) {
