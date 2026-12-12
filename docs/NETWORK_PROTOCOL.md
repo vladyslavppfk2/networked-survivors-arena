@@ -1,6 +1,6 @@
 # Мережевий протокол (UDP) — специфікація v1
 
-Цей документ — **єдине джерело правди** для C# (Unity) та Java (`protocol-java`) реалізацій. Будь-яка зміна формату збільшує `PROTOCOL_VERSION` і супроводжується оновленням test vectors у `shared-protocol/test-vectors/`.
+Цей документ — **єдине джерело правди** для C# (Unity) та Java (пакет `protocol`) реалізацій. Будь-яка зміна формату збільшує `PROTOCOL_VERSION` і супроводжується оновленням test vectors у `shared-protocol/test-vectors/`.
 
 ## 1. Загальні правила
 
@@ -299,7 +299,7 @@ RELIABLE payload:
 
 ## Уточнення після реалізації Phase 3
 
-Ці деталі зафіксовано кодом у `protocol-java` і мають так само реалізуватися в C#.
+Ці деталі зафіксовано кодом у пакеті `protocol` і мають так само реалізуватися в C#.
 
 - **Вікно підтверджень — 32 пакети.** Пакет, старший за `ack − 32`, отримувач відкидає як застарілий (`ReceivedPacketTracker`). Відправник вважає пакет загубленим, якщо підтвердження немає 1 с; пізнє підтвердження зменшує лічильник втрат.
 - **Снапшот режиму `full` (Phase 4)** — порядок секцій: заголовок (`serverTick 32, baselineTick 32, lastProcessedInput 32, eventFrom 16`) → гравці (`count 3`; `clientIndex 2, entityId 16, posX/posY/velX/velY float32, aim 12, hp 10, state 3`) → вороги (`count 16`; запис: `indexDelta, op 2, generation 6, archetype 4, posX/posY float32, heading float32, hpFraction 16`) → снаряди (`count 16`; `indexDelta, op 2, generation 6, archetype 4, posX/posY float32, heading float32`) → події (`count 8`). З Phase 5 запис гравця і секції змінились — див. нижче.
@@ -334,7 +334,7 @@ RELIABLE payload:
 
 ## Уточнення після реалізації Phase 6
 
-Код: `protocol-java/.../replication/` (`SnapshotCodec` — формат, `EntityDiff` — різниця з baseline). Цей розділ має пріоритет над §5 там, де вони розходяться.
+Код: `protocol/replication/` (`SnapshotCodec` — формат, `EntityDiff` — різниця з baseline). Цей розділ має пріоритет над §5 там, де вони розходяться.
 
 - **Один формат для всіх режимів.** Режим `full` — це снапшот від порожнього baseline (`baselineTick = 0`), де вибрано всі сутності. Сутність, якої немає ні в снапшоті, ні в baseline, для клієнта не існує.
 - **Порядок секцій змінено:** заголовок → гравці → **події** → вороги → снаряди → кристали. Події стоять перед сутностями, щоб сервер спершу записав обов'язкове, а тоді знав, скільки біт лишилось на сутності.

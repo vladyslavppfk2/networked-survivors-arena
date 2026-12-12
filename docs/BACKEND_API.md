@@ -3,16 +3,15 @@
 ## 1. Структура
 
 ```
-backend/src/main/java/ua/diploma/survivors/backend/
+src/main/java/ua/diploma/survivors/backend/
 ├── BackendApplication.java
-├── config/          # SecurityConfig (JWT, BCrypt), ServiceSecretFilter, AuthRateLimitFilter, BackendProperties
 ├── auth/            # AuthController, AuthService, RefreshTokenService, User(Repository)
-├── profile/         # ProfileController, ProfileService, PlayerProfile, LevelCurve, @DisplayName
-├── stats/           # StatsController, StatsService
 ├── lobby/           # LobbyController, LobbyService (in-memory), Lobby
-├── match/           # MatchController, MatchService, MatchReportValidator, ConnectTokenIssuer, сутності
-├── internal/        # InternalMatchController (тільки для game server)
-└── common/          # ApiException, GlobalExceptionHandler, PageResponse, UuidV7
+├── match/           # MatchController, MatchService, MatchReportValidator, ConnectTokenIssuer,
+│                    # InternalMatchController (тільки для game server), сутності
+├── player/          # ProfileController, ProfileService, StatsController, StatsService, LevelCurve
+└── common/          # SecurityConfig, ServiceSecretFilter, AuthRateLimitFilter, BackendProperties,
+                     # ApiException, GlobalExceptionHandler, PageResponse, UuidV7
 ```
 
 Шари: Controller (DTO, валідація `jakarta.validation`) → Service (транзакції, бізнес-правила) → Repository (Spring Data JPA). Сутності JPA не виходять за межі сервісів.
@@ -118,4 +117,4 @@ sequenceDiagram
 - Unit: валідація звіту, обмежувач запитів, крива рівнів, UUIDv7.
 - Інтеграційні: `@SpringBootTest` + Testcontainers PostgreSQL + MockMvc для всіх ендпоінтів, включно з негативними кейсами безпеки (без токена, чужий матч, прострочений refresh).
 - Контрактний тест: квиток, підписаний backend-ом, перевіряється кодом game server-а (`ConnectTokens.verify`).
-- Наскрізна перевірка в Docker: `bots --backend` (README, «Як перевірити, що сервер працює»).
+- Наскрізна перевірка в Docker: `gradlew bots --args="--backend …"` (README, «Як перевірити, що сервер працює»).

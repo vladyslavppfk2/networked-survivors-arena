@@ -9,13 +9,15 @@
 | Компонент | Технологія | Роль |
 |---|---|---|
 | `unity-client/` | Unity 6 LTS, C# | Рендеринг, ввід, prediction, interpolation, UI |
-| `game-server/` | Java 25 (мін. 21), NIO UDP | Авторитетна симуляція матчу |
-| `protocol-java/` | Java | Спільна Java-реалізація протоколу (сервер + боти) |
-| `backend/` | Spring Boot, JPA, Flyway | Акаунти, лобі, історія матчів, статистика |
+| `game` | Java 25, NIO UDP | Авторитетна симуляція матчу |
+| `protocol` | Java | Реалізація протоколу, спільна для сервера, backend і ботів |
+| `backend` | Spring Boot, JPA, Flyway | Акаунти, лобі, історія матчів, статистика |
+| `bots` | Java | Headless-боти для перевірок і експериментів |
 | PostgreSQL | 17 | Постійні дані (не ігровий тік!) |
-| `shared-protocol/` | Markdown + JSON | Специфікація протоколу та test vectors для C# і Java |
-| `load-testing/` | Java | Headless-боти, сценарії експериментів |
+| `shared-protocol/` | JSON | Версія протоколу та еталонні вектори для C# і Java |
 | `analysis/` | Python (pandas, matplotlib) | Обробка CSV, графіки для дипломної |
+
+Увесь Java-код — в одному модулі, у пакетах `game`, `protocol`, `backend`, `bots` папки `src/main/java/ua/diploma/survivors/`.
 
 ## Документація
 
@@ -49,14 +51,14 @@
 .\gradlew.bat build
 ```
 
-Запускає тести всіх модулів. Тести backend піднімають PostgreSQL через Testcontainers (потрібен запущений Docker; без нього вони пропускаються).
+Запускає всі тести. Тести backend піднімають PostgreSQL через Testcontainers (потрібен запущений Docker; без нього вони пропускаються).
 
 ## Dev-ключі для connect token-ів
 
 Сервер пускає гравця лише з токеном, підписаним Ed25519-ключем (ADR-007). Токени видає backend при старті лобі, а для запусків без backend їх підписують самі боти тим самим ключем. Один раз після клонування:
 
 ```powershell
-.\gradlew.bat :load-testing:run --args="gen-keys"
+.\gradlew.bat genKeys
 ```
 
 Ключі з'являться в `dev-keys/` (папка в `.gitignore`). Приватний ключ потрібен backend-у, публічний — game server-у; без них сервіси не стартують.
@@ -79,22 +81,22 @@ docker compose ps             # усі сервіси мають бути (healt
 ## Запуск game server локально (без Docker)
 
 ```powershell
-.\gradlew.bat :game-server:run
+.\gradlew.bat runGame
 ```
 
-Задача `run` стартує з кореня репозиторію з `--config game-server/config/server.yaml`. CSV з метриками пишуться в `metrics/`.
+Сервер стартує з кореня репозиторію з конфігом `config/server.yaml`. CSV з метриками пишуться в `metrics/`.
 
 ## Боти (перевірка сервера без Unity)
 
 ```powershell
-.\gradlew.bat :load-testing:run --args="bots --count 3 --seconds 30 --latency 50 --jitter 5 --loss 3"
+.\gradlew.bat bots --args="--count 3 --seconds 30 --latency 50 --jitter 5 --loss 3"
 ```
 
 Боти підключаються до `127.0.0.1:7777` (`--server host:port`), ходять по колу, підбирають кристали досвіду поблизу, стріляють у найближчого ворога, на кожному рівні обирають апгрейд і щосекунди друкують стан: кількість снапшотів, RTT, отримані байти, скільки гравців і ворогів бачать, скільки вбили, рівень. Якщо матч встигає закінчитися, наприкінці друкується `MATCH_END`. `--latency/--jitter/--loss` вмикають емуляцію поганої мережі на боці ботів.
 
 Матч за замовчуванням триває 10 хвилин після 3-секундного відліку, хвиля — 60 с. Для швидкої перевірки цілого матчу можна вкоротити: `SURVIVORS_MATCH_DURATION_SECONDS=60`, `SURVIVORS_SPAWNING_WAVE_SECONDS=15`. Для експериментів із мережею зручний режим зі сталою кількістю ворогів і невразливими гравцями: `SURVIVORS_SPAWNING_MODE=frozen`, `SURVIVORS_SPAWNING_FROZEN_ENEMIES=400`, `SURVIVORS_MATCH_INVULNERABLE_PLAYERS=true`.
 
-Будь-який параметр конфігурації можна перевизначити змінною середовища `SURVIVORS_<СЕКЦІЯ>_<КЛЮЧ>`, напр. `SURVIVORS_SIMULATION_TICK_RATE=60`, `SURVIVORS_REPLICATION_MODE=delta`. Повний перелік — [server-defaults.yaml](game-server/src/main/resources/server-defaults.yaml).
+Будь-який параметр конфігурації можна перевизначити змінною середовища `SURVIVORS_<СЕКЦІЯ>_<КЛЮЧ>`, напр. `SURVIVORS_SIMULATION_TICK_RATE=60`, `SURVIVORS_REPLICATION_MODE=delta`. Повний перелік — [server-defaults.yaml](src/main/resources/server-defaults.yaml).
 
 ## Як перевірити, що сервер працює
 
@@ -117,7 +119,7 @@ Set-Location W:\
 **2. Сервер у Docker + боти.** Ключі генеруються один раз; далі піднімаємо сервіси, перевіряємо здоров'я і запускаємо ботів:
 
 ```powershell
-.\gradlew.bat :load-testing:run --args="gen-keys"
+.\gradlew.bat genKeys
 ```
 
 ```powershell
@@ -133,7 +135,7 @@ Invoke-RestMethod http://127.0.0.1:8081/health
 ```
 
 ```powershell
-.\gradlew.bat :load-testing:run --args="bots --count 3 --seconds 60 --latency 50 --jitter 5 --loss 3"
+.\gradlew.bat bots --args="--count 3 --seconds 60 --latency 50 --jitter 5 --loss 3"
 ```
 
 Що має бути у звіті ботів: усі `CONNECTED`; `snaps` росте приблизно на 15 за секунду; `rtt` ≈ 2 × latency + кілька мс; `enemies` > 0 після відліку; `kills` і `lvl` ростуть. Журнал сервера — `docker compose logs game-server` (фази матчу, хвилі, підсумок); метрики — CSV у `metrics/`.
@@ -145,15 +147,15 @@ $env:MATCH_DURATION_SECONDS="20"; docker compose up -d --build --wait
 ```
 
 ```powershell
-.\gradlew.bat :load-testing:run --args="bots --backend http://127.0.0.1:8080 --count 3 --seconds 32 --latency 40 --loss 3"
+.\gradlew.bat bots --args="--backend http://127.0.0.1:8080 --count 3 --seconds 32 --latency 40 --loss 3"
 ```
 
 Для кожного бота має з'явитися рядок `saved match {... "outcome":"VICTORY" ...}` і `stats`. Якщо результату в базі немає, команда завершується з помилкою. Повернути звичайну тривалість: `Remove-Item Env:MATCH_DURATION_SECONDS` і знову `docker compose up -d`.
 
-**4. Режими реплікації (Phase 6).** Сервер локально з потрібними прапорцями (змінні середовища підхоплює `gradlew run`), а в другому терміналі — ті самі боти:
+**4. Режими реплікації (Phase 6).** Сервер локально з потрібними прапорцями (змінні середовища підхоплює `gradlew runGame`), а в другому терміналі — ті самі боти:
 
 ```powershell
-$env:SURVIVORS_REPLICATION_MODE="delta"; $env:SURVIVORS_REPLICATION_QUANTIZATION="true"; $env:SURVIVORS_REPLICATION_INTEREST="grid"; $env:SURVIVORS_REPLICATION_PRIORITY="accumulator"; $env:SURVIVORS_REPLICATION_PROJECTILES="events"; $env:SURVIVORS_REPLICATION_LAG_COMPENSATION="true"; .\gradlew.bat :game-server:run
+$env:SURVIVORS_REPLICATION_MODE="delta"; $env:SURVIVORS_REPLICATION_QUANTIZATION="true"; $env:SURVIVORS_REPLICATION_INTEREST="grid"; $env:SURVIVORS_REPLICATION_PRIORITY="accumulator"; $env:SURVIVORS_REPLICATION_PROJECTILES="events"; $env:SURVIVORS_REPLICATION_LAG_COMPENSATION="true"; .\gradlew.bat runGame
 ```
 
 Якщо контейнер game-server теж запущений, спершу зупиніть його (`docker compose stop game-server`), бо обидва слухають порт 7777. Порівнюйте поле `in=` у звіті ботів: з усіма техніками трафік у кілька разів менший, ніж у режимі `full`.
@@ -163,5 +165,5 @@ $env:SURVIVORS_REPLICATION_MODE="delta"; $env:SURVIVORS_REPLICATION_QUANTIZATION
 Рух гравця мусить бути однаковим на сервері та в Unity (prediction). Еталонні траєкторії лежать у `shared-protocol/movement-vectors/player-movement.json`, тест `MovementVectorsTest` стежить, щоб вони відповідали серверному коду. Якщо рух змінено навмисно:
 
 ```powershell
-.\gradlew.bat :game-server:generateMovementVectors
+.\gradlew.bat generateMovementVectors
 ```

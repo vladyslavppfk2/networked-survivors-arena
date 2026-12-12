@@ -1,0 +1,54 @@
+spring:
+  application:
+    name: survivors-backend
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/survivors}
+    username: ${DB_USER:survivors}
+    password: ${DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 10
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate          # схемою керує лише Flyway
+  flyway:
+    locations: classpath:db/migration
+  mvc:
+    problemdetails:
+      enabled: true               # помилки у форматі RFC 9457
+
+# Змінні без значення за замовчуванням обов'язкові: без секретів backend не стартує.
+survivors:
+  auth:
+    jwt-secret: ${JWT_SECRET}
+    access-token-ttl: 15m
+    refresh-token-ttl: 30d
+    rate-limit-per-minute: ${AUTH_RATE_LIMIT_PER_MINUTE:30}
+  game-server:
+    public-host: ${GAME_SERVER_PUBLIC_HOST:127.0.0.1}
+    public-port: ${GAME_SERVER_PUBLIC_PORT:7777}
+    version: 0.1.0
+    secret: ${GAME_SERVER_SECRET}
+    connect-token-private-key-file: ${CONNECT_TOKEN_PRIVATE_KEY_FILE:dev-keys/connect-token-private.key}
+    connect-token-ttl: 30s
+  lobby:
+    member-timeout: 30s           # клієнт опитує лобі щосекунди
+  match:
+    stale-timeout: 2h
+    max-damage-per-second: 5000
+
+server:
+  port: ${BACKEND_PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  health:
+    diskspace:
+      enabled: false              # backend нічого не пише на диск, а на дисках subst Java бачить 0 байтів

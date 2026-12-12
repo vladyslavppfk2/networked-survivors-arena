@@ -1,0 +1,61 @@
+# Значення за замовчуванням. Перевизначаються файлом (--config path)
+# і змінними середовища SURVIVORS_<СЕКЦІЯ>_<КЛЮЧ>, напр. SURVIVORS_NETWORK_PORT=7777.
+network:
+  bindAddress: 0.0.0.0
+  port: 7777                     # UDP, ігровий трафік
+  adminPort: 8081                # HTTP, /health (для Docker healthcheck)
+  maxPacketsPerSecondPerAddress: 120
+  connectionTimeoutMs: 5000      # тиша довше за це = гравець відпав
+  # Емуляція поганої мережі на боці сервера (ADR-009). Затримка — в один бік.
+  simulatedLatencyMs: 0
+  simulatedJitterMs: 0
+  simulatedLossPercent: 0
+  simulationSeed: 1
+
+simulation:
+  tickRate: 30                   # Hz
+  snapshotInterval: 2            # снапшот кожні N тіків
+  maxMatches: 4
+  arenaHalfSize: 50              # арена — квадрат від -50 до 50 метрів
+  enemyCapacity: 4096            # розмір сховища ворогів (пам'ять виділяється один раз на матч)
+  projectileCapacity: 1024
+  pickupCapacity: 2048           # кристали досвіду на землі
+
+spawning:
+  mode: waves                    # waves — звичайна гра; frozen — стала кількість ворогів для експериментів
+  frozenEnemies: 250             # скільки тримати в режимі frozen (убитих одразу заміняють нові)
+  maxEnemies: 400                # стеля живих ворогів у режимі waves
+  spawnPerTick: 4
+  waveSeconds: 60
+
+match:
+  readyTimeoutSeconds: 30        # скільки чекати CLIENT_READY від усіх, перш ніж почати з тими, хто є
+  countdownSeconds: 3
+  durationSeconds: 600           # протриматись 10 хвилин = перемога
+  endLingerSeconds: 5            # скільки тримати з'єднання після MATCH_END, щоб він точно дійшов
+  invulnerablePlayers: false     # true — для навантажувальних тестів
+
+replication:                     # перемикачі експериментів, див. docs/PERFORMANCE.md §1
+  mode: full                     # full | delta
+  quantization: false
+  interest: "off"                # off | grid
+  priority: "off"                # off | accumulator
+  budgetBytes: 1180
+  projectiles: state             # state | events
+  lagCompensation: false
+
+auth:
+  # Публічний ключ, яким перевіряються connect token-и. Шлях відносно робочої папки процесу.
+  # Згенерувати dev-ключі: gradlew genKeys
+  publicKeyFile: dev-keys/connect-token-public.key
+
+backend:
+  baseUrl: http://localhost:8080
+  # Спільний з backend-ом секрет. Порожній — результати матчів нікуди не надсилаються.
+  # Задавайте змінною SURVIVORS_BACKEND_SECRET, а не тут: файл лежить у репозиторії.
+  secret: ""
+  pendingResultsDir: pending-results   # звіти, які ще не вдалося доставити
+
+metrics:
+  enabled: true
+  outputDir: metrics

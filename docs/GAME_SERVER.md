@@ -3,33 +3,18 @@
 ## 1. Пакети (модулі)
 
 ```
-game-server/src/main/java/ua/diploma/survivors/server/
-├── Main.java                    # читання конфігу, запуск, shutdown hook
-├── config/                      # ServerConfig (record-и), YAML + env overrides
-├── network/                     # UdpTransport, PacketPool, NetworkConditioner, RateLimiter
-├── session/                     # Handshake, ConnectTokenVerifier, ClientSession, ReliableChannel, AckTracker, RttEstimator
-├── match/                       # MatchRegistry, Match, MatchLoop, MatchPhase, InputBuffer
-├── sim/                         # GameSimulation — оркестрація систем у фіксованому порядку
-│   ├── world/                   # Arena, SpatialGrid, SlotAllocator
-│   ├── player/                  # PlayerState, PlayerMovement (паритет із C#!)
-│   ├── enemy/                   # EnemyStore (SoA), EnemyAi, WaveDirector
-│   ├── projectile/              # ProjectileStore (SoA), ProjectileSystem
-│   ├── combat/                  # CombatSystem, DamageModel, WeaponDefs
-│   ├── progression/             # XpSystem, UpgradeOffers, UpgradeDefs
-│   └── pickup/                  # PickupStore
-├── replication/                 # мережевий шар, НЕ знає про Enemy/Weapon
-│   ├── ReplicatedType, FieldSchema, Quantizer
-│   ├── ClientView, ViewRing     # baseline-и для delta
-│   ├── SnapshotBuilder          # full | delta, бюджет
-│   ├── PriorityAccumulator
-│   ├── InterestManager          # off | grid
-│   └── EventQueue               # події з eventSeq і підтвердженням
-├── lagcomp/                     # PositionHistory (кільце), HitscanResolver
-├── backend/                     # MatchReporter, HttpMatchReporter → backend (HTTP, async, retry)
-└── metrics/                     # TickTimer, NetCounters, MetricsSink (CSV/JSON)
+src/main/java/ua/diploma/survivors/game/
+├── Main, GameServer             # запуск, shutdown hook, збирання частин докупи
+├── ServerConfig, ConfigLoader   # record-и з перевірками, YAML + змінні середовища
+├── net/                         # UdpTransport, PacketRouter, HandshakeCookies, RateLimiter,
+│                                # ClientSession, InputBuffer, EventQueue, AdminHttpServer
+├── match/                       # MatchRegistry, Match (потік і тік), MatchMetrics, MatchReporter → backend
+├── replication/                 # ClientReplicator: baseline, дельта, зона інтересу, пріоритети, бюджет
+└── sim/                         # World і все, що в ньому: PlayerEntity, EnemyStore, ProjectileStore,
+                                 # Weapon, Upgrade, WaveDirector, SpatialGrid, PositionHistory
 ```
 
-`protocol-java` (окремий Gradle-модуль) містить `BitWriter/BitReader`, `PacketHeader`, кодеки повідомлень і `Crc32`. `replication` залежить від `protocol-java`, але **не** від `sim`: симуляція реєструє свої типи через адаптери `ReplicatedType<T>` (як читати поля з SoA-сховища). Так мережева підсистема залишається повторно використовуваною.
+Формати пакетів і снапшотів (`BitWriter/BitReader`, `PacketHeader`, `SnapshotCodec`, `Quantization`) — у сусідньому пакеті `protocol`: ними користуються і боти. `sim` не залежить від `net`, `match` і `replication` (перевіряє `ArchitectureTest`), тому гру можна крутити в тестах без мережі.
 
 ## 2. Потоки і взаємодія
 
@@ -128,7 +113,7 @@ MVP: рух до найближчого живого гравця + separation �
 
 Деталі та обмеження — у [NETWORK_SYNCHRONIZATION.md](NETWORK_SYNCHRONIZATION.md) §6.
 
-**Як реалізовано (Phase 6):** `sim/combat/PositionHistory` — кільце на `maxRewindTicks + 2` тіків, записується в кінці кожного тіку (рівно той стан, що йде в снапшот). Межа відкату — 200 мс (константа `World.MAX_REWIND_SECONDS`). Тік огляду береться цілий, без інтерполяції між тіками. Промінь у минулому перевіряється простим перебором ворогів: лазер стріляє раз на 0,6 с, і навіть 1000 ворогів — це мікросекунди. Кількість компенсованих пострілів — `World.compensatedShots()`.
+**Як реалізовано (Phase 6):** `sim/PositionHistory` — кільце на `maxRewindTicks + 2` тіків, записується в кінці кожного тіку (рівно той стан, що йде в снапшот). Межа відкату — 200 мс (константа `World.MAX_REWIND_SECONDS`). Тік огляду береться цілий, без інтерполяції між тіками. Промінь у минулому перевіряється простим перебором ворогів: лазер стріляє раз на 0,6 с, і навіть 1000 ворогів — це мікросекунди. Кількість компенсованих пострілів — `World.compensatedShots()`.
 
 ## 8. Персистентність результатів
 
@@ -169,21 +154,21 @@ Shutdown hook: перевести всі матчі в `Ended(reason=server_shut
 
 | Що | Де | Правила |
 |---|---|---|
-| Вороги (SoA) | `sim/enemy/EnemyStore`, `SlotAllocator` | слот звільняється з затримкою 2 с і новим поколінням (6 біт) |
+| Вороги (SoA) | `sim/EnemyStore`, `SlotAllocator` | слот звільняється з затримкою 2 с і новим поколінням (6 біт) |
 | Типи ворогів | `EnemyArchetype` | `GRUNT` 2,6 м/с, 30 HP, r 0,45, дотик 10, 1 XP; `RUNNER` 4,2 м/с, 14 HP, r 0,35, дотик 6, 1 XP; `BRUTE` 1,8 м/с, 140 HP, r 0,7, дотик 20, 5 XP; `SWARMER` 5 м/с, 6 HP, r 0,25, дотик 4, 1 XP, з'являються зграйкою по 5 |
 | AI | `World.moveEnemies` | до найближчого живого гравця + розштовхування з сусідами; швидкість обмежена 1,5 × базової |
 | Просторова сітка | `sim/SpatialGrid` | клітинка 1 м, counting sort щотіку, перебудова до і після руху ворогів |
-| Зброя | `combat/Weapon` | `BOLT` (стартова): поки затиснуто FIRE — снаряд у напрямку `aim`, 0,3 с, 18 м/с, 10 шкоди, 21,6 м, крит 10 % ×2. `LASER`: FIRE, hitscan 12 м у першого ворога, 0,6 с, 18 шкоди, крит 15 %, подія `HITSCAN`. `NOVA`: сама, кожні 2 с кільце з 8 (+2 за рівень) снарядів, 8 шкоди. `AURA`: сама, кожні 0,5 с 4 шкоди всім у радіусі 2 м (+0,3 за рівень). Шкода +25 % за рівень зброї, × `might` |
+| Зброя | `sim/Weapon` | `BOLT` (стартова): поки затиснуто FIRE — снаряд у напрямку `aim`, 0,3 с, 18 м/с, 10 шкоди, 21,6 м, крит 10 % ×2. `LASER`: FIRE, hitscan 12 м у першого ворога, 0,6 с, 18 шкоди, крит 15 %, подія `HITSCAN`. `NOVA`: сама, кожні 2 с кільце з 8 (+2 за рівень) снарядів, 8 шкоди. `AURA`: сама, кожні 0,5 с 4 шкоди всім у радіусі 2 м (+0,3 за рівень). Шкода +25 % за рівень зброї, × `might` |
 | Влучання | `World.firstEnemyOnSegment` | перевіряється відрізок польоту за тік (без «тунелювання»), перший по ходу ворог |
 | Контактна шкода | `World.applyContactDamage` | б'є найсильніший ворог з тих, що торкаються; 0,5 с невразливості після удару |
 | Падіння і смерть | `World.updateDownedPlayers` | HP 0 → `DOWNED` на 15 с; живий товариш у радіусі 1,5 м протягом 3 с піднімає (прогрес повільно спадає, якщо відійти) — 30 % HP і 2 с невразливості; не підняли → `DEAD` (подія `PLAYER_DIED`) до початку наступної хвилі, тоді — поруч із живим, 50 % HP |
-| Хвилі і спавн | `wave/WaveDirector`, конфіг `spawning.*` | хвиля кожні `waveSeconds` (60 с); тримає `min(maxEnemies, 12 + 10 × (хвиля − 1))` ворогів на відстані 16–20 м від випадкового гравця, HP ворогів × (1 + 0,2 × (хвиля − 1)); ваги типів: GRUNT 6, RUNNER 3 (з 2-ї хвилі), SWARMER 2 (з 3-ї), BRUTE 1 (з 4-ї). Режим `frozen` для експериментів — стала кількість `frozenEnemies`, без хвиль |
-| Досвід | `pickup/PickupStore`, `World.collectPickups` | вбитий ворог лишає кристал (XP типу, живе 60 с); підбирає перший живий гравець у радіусі `pickupRadius` (1 м + 0,75 за рівень MAGNET); XP у кожного свій; до наступного рівня — 5 × рівень |
-| Апгрейди | `progression/Upgrade`, `World.chooseUpgrade` | на кожен рівень — пропозиція з 3 різних апгрейдів, ще не на максимумі (решта — HEAL); поки гравець не обрав, наступна не відкривається. MAX_HP +20 HP/рівень, MOVE_SPEED +8 %, MIGHT +10 % шкоди, HASTE −8 % перезарядки, MAGNET +0,75 м |
+| Хвилі і спавн | `sim/WaveDirector`, конфіг `spawning.*` | хвиля кожні `waveSeconds` (60 с); тримає `min(maxEnemies, 12 + 10 × (хвиля − 1))` ворогів на відстані 16–20 м від випадкового гравця, HP ворогів × (1 + 0,2 × (хвиля − 1)); ваги типів: GRUNT 6, RUNNER 3 (з 2-ї хвилі), SWARMER 2 (з 3-ї), BRUTE 1 (з 4-ї). Режим `frozen` для експериментів — стала кількість `frozenEnemies`, без хвиль |
+| Досвід | `sim/PickupStore`, `World.collectPickups` | вбитий ворог лишає кристал (XP типу, живе 60 с); підбирає перший живий гравець у радіусі `pickupRadius` (1 м + 0,75 за рівень MAGNET); XP у кожного свій; до наступного рівня — 5 × рівень |
+| Апгрейди | `sim/Upgrade`, `World.chooseUpgrade` | на кожен рівень — пропозиція з 3 різних апгрейдів, ще не на максимумі (решта — HEAL); поки гравець не обрав, наступна не відкривається. MAX_HP +20 HP/рівень, MOVE_SPEED +8 %, MIGHT +10 % шкоди, HASTE −8 % перезарядки, MAGNET +0,75 м |
 | Фази матчу | `Match.advancePhase`, конфіг `match.*` | WAITING → COUNTDOWN, коли всі з ростера надіслали `CLIENT_READY` (або через `readyTimeoutSeconds` від першого входу); 3 с відліку → RUNNING; ENDED: усі лежать/мертві — DEFEAT, минуло `durationSeconds` (600) — VICTORY; після `MATCH_END` ще `endLingerSeconds` і `DISCONNECT(MATCH_ENDED)`. Усі вийшли — ABORTED, матч закривається за таймаутом |
 | Вихід і повернення | `World.removePlayer/addPlayer` | персонаж того, хто вийшов, зберігається: при поверненні гравець отримує його назад; у `MATCH_END` такий гравець — `DISCONNECTED` |
-| Події | `session/EventQueue` | у кожному снапшоті всі непідтверджені (до 64); підтвердження — `lastSnapshotTick` з INPUT |
-| Паритет руху | `tools/MovementVectors` | `shared-protocol/movement-vectors/player-movement.json`; тест звіряє файл із поточним кодом |
+| Події | `net/EventQueue` | у кожному снапшоті всі непідтверджені (до 64); підтвердження — `lastSnapshotTick` з INPUT |
+| Паритет руху | `sim/MovementVectors` | `shared-protocol/movement-vectors/player-movement.json`; тест звіряє файл із поточним кодом |
 
 Випадковість світу — лише `SplittableRandom` з seed матчу: однакові seed і команди дають однаковий матч (перевіряється тестом).
 

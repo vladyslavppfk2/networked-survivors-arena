@@ -8,6 +8,7 @@
 dev-keys
 unity-client
 docs
+src/test
 experiments
 analysis
 metrics

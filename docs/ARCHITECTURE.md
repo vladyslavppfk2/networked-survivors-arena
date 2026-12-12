@@ -120,17 +120,15 @@ NetworkedSurvivors/
 ├── README.md
 ├── docker-compose.yml               # postgres + backend + game-server
 ├── .env.example                     # без реальних секретів
-├── settings.gradle.kts              # Gradle multi-project для всіх Java-модулів
-├── build.gradle.kts
-├── gradle/libs.versions.toml        # єдиний каталог версій
+├── build.gradle.kts                 # єдиний модуль: залежності і команди запуску
+├── Dockerfile                       # два образи: game-server і backend
 │
-├── protocol-java/                   # Java-реалізація протоколу (lib)
-│   └── src/main/java/.../protocol/  # BitWriter/BitReader, PacketHeader, messages, codecs
-├── game-server/                     # окремий процес (без Spring)
-│   └── src/main/java/.../server/    # network, session, match, sim, replication, lagcomp, metrics
-├── backend/                         # Spring Boot застосунок
-│   └── src/main/resources/db/migration/   # Flyway V1__init.sql, ...
-├── load-testing/                    # headless-боти + сценарії експериментів (використовує protocol-java)
+├── src/main/java/ua/diploma/survivors/
+│   ├── protocol/                    # пакети, повідомлення, кодеки снапшотів, квитки
+│   ├── game/                        # окремий процес (без Spring): net, match, replication, sim
+│   ├── backend/                     # Spring Boot застосунок: auth, lobby, match, player
+│   └── bots/                        # headless-боти
+├── src/main/resources/db/migration/ # Flyway V1__init.sql, ...
 ├── shared-protocol/
 │   ├── PROTOCOL_VERSION             # одне число, перевіряється обома сторонами
 │   ├── test-vectors/*.json          # байт-у-байт еталонні пакети для C# і Java тестів
@@ -144,7 +142,7 @@ NetworkedSurvivors/
 └── docs/
 ```
 
-Чому `protocol-java` окремо від `game-server`: той самий код кодеків використовують сервер і Java-боти навантажувального тестування — немає дублювання і боти гарантовано говорять тим самим протоколом.
+Чому один модуль, але різні процеси (ADR-014): `protocol` використовують і сервер, і backend, і боти, тож код спільний без дублювання, а збірка лишається простою. Межі між частинами стереже `ArchitectureTest`.
 
 Чому C#-реалізація протоколу не генерується автоматично: протокол бітово-упакований і невеликий (~20 типів повідомлень). Ручна реалізація + спільні **test vectors** (JSON з hex-байтами та очікуваними полями) дешевша і прозоріша за кодогенератор. Обидві сторони проганяють ті самі вектори в unit-тестах.
 

@@ -79,7 +79,7 @@ bots:
 output: experiments/results/{id}/{repeat}/
 ```
 
-Запуск: `./gradlew :load-testing:runExperiment --args="experiments/scenarios/b-500-delta-interest.yaml"` (запускає сервер як дочірній процес, ботів, збирає CSV, зупиняє все). Пакетний запуск усіх сценаріїв — скрипт `experiments/run-all.ps1` / `.sh`.
+Запуск: `./gradlew runExperiment --args="experiments/scenarios/b-500-delta-interest.yaml"` (запускає сервер як дочірній процес, ботів, збирає CSV, зупиняє все). Пакетний запуск усіх сценаріїв — скрипт `experiments/run-all.ps1` / `.sh`.
 
 ## 6. Загрози валідності
 

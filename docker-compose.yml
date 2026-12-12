@@ -22,7 +22,7 @@ services:
   backend:
     build:
       context: .
-      dockerfile: backend/Dockerfile
+      target: backend
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-survivors}
       DB_USER: ${POSTGRES_USER:-survivors}
@@ -35,7 +35,7 @@ services:
       GAME_SERVER_PUBLIC_PORT: ${GAME_SERVER_UDP_PORT:-7777}
     volumes:
       # Приватний ключ підписує квитки; у game server-а — лише публічна половина.
-      # Згенерувати обидва: gradlew :load-testing:run --args="gen-keys"
+      # Згенерувати обидва: gradlew genKeys
       - ./dev-keys/connect-token-private.key:/run/keys/connect-token-private.key:ro
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
@@ -47,7 +47,7 @@ services:
   game-server:
     build:
       context: .
-      dockerfile: game-server/Dockerfile
+      target: game-server
     environment:
       SURVIVORS_BACKEND_BASE_URL: http://backend:8080
       SURVIVORS_BACKEND_SECRET: ${GAME_SERVER_SECRET:?GAME_SERVER_SECRET must be set in .env}

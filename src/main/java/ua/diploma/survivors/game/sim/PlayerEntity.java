@@ -1,0 +1,114 @@
+package ua.diploma.survivors.game.sim;
+
+import ua.diploma.survivors.protocol.message.SnapshotMessage.PlayerState;
+
+/**
+ * Ігровий стан одного персонажа на сервері — це і є «джерело істини».
+ *
+ * <p>Гравців максимум четверо, тому тут звичайний об'єкт з полями. Для сотень ворогів
+ * використано інший підхід — масиви полів (ADR-005), там це вже питання швидкодії.
+ *
+ * <p>Похідні характеристики (максимальне HP, швидкість, множник шкоди…) не зберігаються,
+ * а щоразу рахуються з рівнів апгрейдів. Так неможливо, щоб вони «розійшлися» з тим,
+ * що гравець насправді взяв, — і клієнт може порахувати їх тими самими формулами.
+ */
+public final class PlayerEntity {
+
+    public static final int BASE_HP = 100;
+    /** Радіус «тіла» для контакту з ворогами, м. */
+    public static final float RADIUS = 0.4f;
+    public static final float BASE_PICKUP_RADIUS = 1.0f;
+
+    public final int clientIndex;
+    /** Id сутностей 1..4 зарезервовані за гравцями. */
+    public final int entityId;
+    public float posX;
+    public float posY;
+    public float velX;
+    public float velY;
+    public int aimAngle;
+    public int hp = BASE_HP;
+    public int state = PlayerState.STATE_ALIVE;
+
+    // ---- зброя й апгрейди ----
+    /** Рівень кожного апгрейду за {@link Upgrade#ordinal()}; 0 — не взято. */
+    public final int[] upgradeLevels = new int[Upgrade.values().length];
+    /** Тік, з якого кожна зброя (за {@link Weapon#ordinal()}) знову може стріляти. */
+    public final int[] nextFireTick = new int[Weapon.values().length];
+
+    // ---- досвід ----
+    public int level = 1;
+    public int xp;
+    /** Скільки рівнів отримано, але апгрейд за них ще не обрано. */
+    public int pendingLevelUps;
+    /** Відкрита пропозиція апгрейдів (0 — немає) і її варіанти. */
+    public int offerId;
+    public final int[] offer = new int[3];
+
+    // ---- таймери ----
+    /** До цього тіку дотики ворогів не ранять — інакше натовп «з'їв» би гравця за кадр. */
+    public int invulnerableUntilTick;
+    /** Після цього тіку гравець, якого не підняли, вибуває до наступної хвилі. */
+    public int downedUntilTick;
+    /** Скільки тіків поспіль поруч стоїть живий товариш. */
+    public int reviveProgressTicks;
+
+    // ---- статистика для MATCH_END ----
+    public int kills;
+    public long damageDealt;
+    public long damageReceived;
+    public int experienceGained;
+    public int survivalTicks;
+
+    public PlayerEntity(int clientIndex, float spawnX, float spawnY) {
+        this.clientIndex = clientIndex;
+        this.entityId = clientIndex + 1;
+        this.posX = spawnX;
+        this.posY = spawnY;
+        upgradeLevels[Upgrade.BOLT.ordinal()] = 1; // стартова зброя
+    }
+
+    public boolean isAlive() {
+        return state == PlayerState.STATE_ALIVE;
+    }
+
+    public int upgradeLevel(Upgrade upgrade) {
+        return upgradeLevels[upgrade.ordinal()];
+    }
+
+    public int weaponLevel(Weapon weapon) {
+        return upgradeLevels[Upgrade.forWeapon(weapon).ordinal()];
+    }
+
+    public int maxHp() {
+        return BASE_HP + 20 * upgradeLevel(Upgrade.MAX_HP);
+    }
+
+    /** Швидкість руху, м/с. <b>Формула має збігатися з C#</b> — від неї залежить prediction. */
+    public float moveSpeed() {
+        return PlayerMovement.SPEED * (1 + 0.08f * upgradeLevel(Upgrade.MOVE_SPEED));
+    }
+
+    public float might() {
+        return 1 + 0.1f * upgradeLevel(Upgrade.MIGHT);
+    }
+
+    public float cooldownFactor() {
+        return 1 - 0.08f * upgradeLevel(Upgrade.HASTE);
+    }
+
+    public float pickupRadius() {
+        return BASE_PICKUP_RADIUS + 0.75f * upgradeLevel(Upgrade.MAGNET);
+    }
+
+    /** Досвід до наступного рівня: 5, 10, 15… — рівні приходять часто на початку і рідше згодом. */
+    public static int experienceToNext(int level) {
+        return 5 * level;
+    }
+
+    public PlayerState toSnapshot() {
+        return new PlayerState(clientIndex, entityId, posX, posY, velX, velY, aimAngle,
+                Math.min(hp, 1023), Math.min(maxHp(), 1023), state,
+                Math.min(level, 63), Math.min(xp, 0xFFFF), Math.min(experienceToNext(level), 0xFFFF));
+    }
+}

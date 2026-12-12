@@ -21,11 +21,11 @@ gantt
     P9 Поліровка              :p9, 17, 19
 ```
 
-Backend свідомо пізно: до Phase 7 game server приймає **dev-токени** (підписані локальним тестовим ключем утилітою з `load-testing`), тож мережу і гру можна розвивати без REST/БД.
+Backend свідомо пізно: до Phase 7 game server приймає **dev-токени** (підписані локальним тестовим ключем утилітою з `bots`), тож мережу і гру можна розвивати без REST/БД.
 
 ## Phase 2 — Інфраструктура (≈1 тиждень)
 
-- Gradle multi-project: `protocol-java`, `game-server`, `backend`, `load-testing`; version catalog; JUnit 5.
+- Gradle: пакети `protocol`, `game`, `backend`, `bots`; JUnit (спершу — окремі модулі, зведено в один, ADR-014).
 - Каркас Spring Boot backend з `/actuator/health` і Flyway `V1__init.sql`.
 - `docker-compose.yml`: postgres (healthcheck), backend, game-server; `.env.example`.
 - Unity-проєкт (створюється вручну в Unity Hub), asmdef-структура, EditMode-тест «hello».
@@ -36,7 +36,7 @@ Backend свідомо пізно: до Phase 7 game server приймає **dev
 
 ## Phase 3 — Базова мережа (≈2 тижні)
 
-- `protocol-java` і C#: `BitWriter/BitReader`, заголовок, CRC, PING/PONG, handshake, DISCONNECT, INPUT, найпростіший SNAPSHOT (позиції гравців, float32, full).
+- `protocol` і C#: `BitWriter/BitReader`, заголовок, CRC, PING/PONG, handshake, DISCONNECT, INPUT, найпростіший SNAPSHOT (позиції гравців, float32, full).
 - Test vectors + тести на обох сторонах.
 - AckTracker, RttEstimator, ReliableChannel (з unit-тестами на втрату/перестановку).
 - NetworkConditioner на обох сторонах.
@@ -106,7 +106,7 @@ Backend свідомо пізно: до Phase 7 game server приймає **dev
 | Крос-мовні | Test vectors протоколу; movement-vectors руху | спільні JSON | з Phase 3 / 4 |
 | Інтеграційні мережеві | Бот ↔ реальний сервер у процесі тесту: handshake, втрати, перестановки, дублікати, таймаут, перепідключення | JUnit + NetworkConditioner | з Phase 3 |
 | Інтеграційні backend | REST + БД + безпека | Spring Boot Test, Testcontainers | Phase 7 |
-| Навантажувальні | N ботів × M ворогів, soak 10–30 хв, витоки пам'яті | `load-testing` | з Phase 6 |
+| Навантажувальні | N ботів × M ворогів, soak 10–30 хв, витоки пам'яті | `bots` | з Phase 6 |
 | Ручні (Unity) | Відчуття керування, візуальні артефакти | чек-лист у кожній фазі | постійно |
 
 Регресійний мінімум у CI: усі unit- та крос-мовні тести + інтеграційний мережевий тест «2 боти, 100 ворогів, 3 % втрат, 30 с — без розсинхронізації і з доставкою всіх reliable-повідомлень».

@@ -14,19 +14,19 @@ _Оновлено: 2026-12-12 (Phase 7, сервер)_
 
 ## Phase 2 — Інфраструктура ✅
 
-Gradle multi-project, Docker Compose (postgres, backend, game-server — усі `healthy`), backend з Flyway V1, конфіг game server. CI і Unity-проєкт відкладено.
+Gradle, Docker Compose (postgres, backend, game-server — усі `healthy`), backend з Flyway V1, конфіг game server. CI і Unity-проєкт відкладено.
 
 ## Phase 3 — Базова мережа (сервер)
 
 | Що | Стан | Перевірено |
 |---|---|---|
-| `protocol-java`: бітове пакування, заголовок 20 байт із CRC32, номери пакетів з переповненням | ✅ | BitPackingTest, PacketFramingTest |
+| `protocol`: бітове пакування, заголовок 20 байт із CRC32, номери пакетів з переповненням | ✅ | BitPackingTest, PacketFramingTest |
 | Повідомлення: handshake, INPUT (до 4 команд), SNAPSHOT (лише гравці, float32), PING/PONG, RELIABLE, MATCH_STATE / PLAYER_JOINED / PLAYER_LEFT | ✅ | MessagesTest |
 | Connect token (Ed25519): підпис, строк дії, ростер | ✅ | ConnectTokensTest |
 | Транспорт: ack/ackBits (вікно 32), журнал відправлених + RTT, надійний упорядкований канал, емулятор мережі | ✅ | TransportTest (500 повідомлень при 30 % втрат в обидва боки) |
 | Сервер: stateless cookie-handshake, rate limit, маршрутизація, реєстр матчів, матч у власному потоці з фіксованим тіком, буфер команд, рух гравця, таймаути, DISCONNECT | ✅ | HandshakeCookiesTest, InputBufferTest, PlayerMovementTest, GameServerTest |
 | Метрики матчу в CSV (`metrics/`) | ✅ | вручну |
-| `load-testing`: `gen-keys`, `bots` (Java-бот повним протоколом) | ✅ | BotServerIntegrationTest — 2 боти, 50 мс + 5 % втрат; 4 прогони поспіль зелені |
+| `bots`: `genKeys`, `bots` (Java-бот повним протоколом) | ✅ | BotServerIntegrationTest — 2 боти, 50 мс + 5 % втрат; 4 прогони поспіль зелені |
 | Docker: ключ монтується в контейнер, папка metrics | ✅ | 3 боти проти контейнера (40 мс, 3 % втрат): RTT ≈ 115 мс, ~15 снапшотів/с |
 | C#-протокол, Unity-клієнт, `dotnet test`, крос-мовні тест-вектори | ⏳ | разом з Unity |
 
@@ -93,7 +93,9 @@ Gradle multi-project, Docker Compose (postgres, backend, game-server — усі 
 | Наповнення таблиці `unlockables` | ⏳ | механізм готовий, таблиця порожня: що саме відкривати, вирішується разом з клієнтом |
 | Екрани входу, лобі та історії | ⏳ | разом з Unity |
 
-Усього тестів: 142, усі зелені (`gradlew build`).
+Структуру спрощено до одного модуля (ADR-014); межі між частинами перевіряє `ArchitectureTest`.
+
+Усього тестів: 146, усі зелені (`gradlew build`).
 
 ## Відомі проблеми
 
@@ -106,7 +108,7 @@ Gradle multi-project, Docker Compose (postgres, backend, game-server — усі 
 ## Відкриті питання
 
 1. Дедлайн захисту.
-2. Перейменування папки проєкту і спрощення структури (див. «Відомі проблеми»).
+2. Перейменування папки проєкту латиницею (див. «Відомі проблеми»).
 
 ## Що залишилось і скільки часу
 
@@ -116,7 +118,7 @@ Gradle multi-project, Docker Compose (postgres, backend, game-server — усі 
 |---|---|---|
 | Unity-клієнт: C#-протокол і кодек, підключення, prediction + reconciliation (перевірка на `movement-vectors`), інтерполяція, відображення ворогів/снарядів/кристалів, HUD, вибір апгрейду, екран результатів, вхід, лобі, історія матчів, оверлей F3 | клієнтські частини Phase 3–7 | 6–8 тижнів (залежить від готовності pixel-art) |
 | Крос-мовні тест-вектори (Java ↔ C#) | частина клієнта | входить у рядок вище |
-| Phase 8 — експерименти: пакетний запуск сценаріїв, soak-тест, ground truth і похибки, `tc netem`, графіки, таблиці для пояснювальної записки | `experiments/`, `load-testing` | ≈3 тижні |
+| Phase 8 — експерименти: пакетний запуск сценаріїв, soak-тест, ground truth і похибки, `tc netem`, графіки, таблиці для пояснювальної записки | `experiments/`, `bots` | ≈3 тижні |
 | Phase 9 — поліровка: ефекти, звук, інструкція розгортання, відео-демо | | ≈2 тижні |
 
 Разом — приблизно 11–13 тижнів до повністю завершеної системи з експериментами, не враховуючи написання тексту дипломної. Сервер для експериментів уже готовий, тож Phase 8 можна починати з ботами паралельно з клієнтом.
