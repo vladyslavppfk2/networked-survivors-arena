@@ -27,6 +27,16 @@ services:
       DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-survivors}
       DB_USER: ${POSTGRES_USER:-survivors}
       DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+      GAME_SERVER_SECRET: ${GAME_SERVER_SECRET:?GAME_SERVER_SECRET must be set in .env}
+      CONNECT_TOKEN_PRIVATE_KEY_FILE: /run/keys/connect-token-private.key
+      # Адреса game server-а, яку backend повідомляє гравцям у квитку на матч.
+      GAME_SERVER_PUBLIC_HOST: ${GAME_SERVER_PUBLIC_HOST:-127.0.0.1}
+      GAME_SERVER_PUBLIC_PORT: ${GAME_SERVER_UDP_PORT:-7777}
+    volumes:
+      # Приватний ключ підписує квитки; у game server-а — лише публічна половина.
+      # Згенерувати обидва: gradlew :load-testing:run --args="gen-keys"
+      - ./dev-keys/connect-token-private.key:/run/keys/connect-token-private.key:ro
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
     depends_on:
@@ -40,14 +50,18 @@ services:
       dockerfile: game-server/Dockerfile
     environment:
       SURVIVORS_BACKEND_BASE_URL: http://backend:8080
+      SURVIVORS_BACKEND_SECRET: ${GAME_SERVER_SECRET:?GAME_SERVER_SECRET must be set in .env}
+      SURVIVORS_MATCH_DURATION_SECONDS: ${MATCH_DURATION_SECONDS:-600}
       LOG_LEVEL: ${GAME_SERVER_LOG_LEVEL:-INFO}
     volumes:
-      # Публічний ключ для перевірки connect token-ів. Згенерувати: gradlew :load-testing:run --args="gen-keys"
-      # (у Phase 7 ключ видаватиме backend).
+      # Публічний ключ для перевірки connect token-ів, підписаних backend-ом.
       - ./dev-keys/connect-token-public.key:/app/dev-keys/connect-token-public.key:ro
+      # Недоставлені звіти про матчі мають пережити перестворення контейнера.
+      - pending-results:/app/pending-results
     ports:
       - "${GAME_SERVER_UDP_PORT:-7777}:7777/udp"
       - "127.0.0.1:${GAME_SERVER_ADMIN_PORT:-8081}:8081"
 
 volumes:
   pgdata:
+  pending-results:
