@@ -26,8 +26,8 @@ hs_err_pid*
 Thumbs.db
 
 # Game server runtime output
-pending-results/
-metrics/
+/pending-results/
+/metrics/
 
 # Experiments (raw results are large; commit only curated summaries)
 experiments/results/*
