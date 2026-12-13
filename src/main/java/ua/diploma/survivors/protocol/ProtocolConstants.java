@@ -1,7 +1,7 @@
 package ua.diploma.survivors.protocol;
 
 /**
- * Константи протоколу v1. Див. docs/NETWORK_PROTOCOL.md §1–2.
+ * Константи протоколу. Див. docs/NETWORK_PROTOCOL.md §1–2.
  * Мають збігатися з C#-реалізацією в Unity-клієнті.
  */
 public final class ProtocolConstants {
@@ -10,7 +10,7 @@ public final class ProtocolConstants {
     public static final int PROTOCOL_ID = 0x5341;
 
     /** Має збігатися з shared-protocol/PROTOCOL_VERSION. */
-    public static final int PROTOCOL_VERSION = 1;
+    public static final int PROTOCOL_VERSION = 3;
 
     /** Максимальний розмір UDP-датаграми разом із заголовком. */
     public static final int MAX_PACKET_SIZE = 1200;

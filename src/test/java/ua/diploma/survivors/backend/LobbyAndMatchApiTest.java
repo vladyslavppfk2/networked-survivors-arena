@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
 import org.springframework.test.web.servlet.ResultActions;
 import ua.diploma.survivors.backend.match.MatchService;
+import ua.diploma.survivors.protocol.Hero;
 import ua.diploma.survivors.protocol.token.ConnectToken;
 import ua.diploma.survivors.protocol.token.ConnectTokens;
 
@@ -42,6 +43,10 @@ class LobbyAndMatchApiTest extends BackendTestBase {
         post(lobby(code) + "/start", host, null)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("NOT_ALL_READY"));
+        post(lobby(code) + "/hero", guest, "{\"hero\":\"KNIGHT\"}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.members[0].hero").value("ARCHER"))
+                .andExpect(jsonPath("$.members[1].hero").value("KNIGHT"));
         ready(code, host);
         ready(code, guest);
         post(lobby(code) + "/start", guest, null).andExpect(status().isForbidden());
@@ -55,7 +60,11 @@ class LobbyAndMatchApiTest extends BackendTestBase {
         assertThat(token.userId()).isEqualTo(guest.id());
         assertThat(token.displayName()).isEqualTo("Гравець");
         assertThat(token.roster()).containsExactly(host.id(), guest.id());
+        assertThat(token.hero()).isEqualTo(Hero.KNIGHT);
         UUID matchId = token.matchId();
+
+        // Матч іде — героя вже не змінити.
+        post(lobby(code) + "/hero", guest, "{\"hero\":\"MAGE\"}").andExpect(status().isConflict());
 
         postInternal(internal(matchId) + "/started", null).andExpect(status().isNoContent());
         assertThat(statusOf(matchId)).isEqualTo("RUNNING");
@@ -83,6 +92,7 @@ class LobbyAndMatchApiTest extends BackendTestBase {
         get("/api/v1/matches/" + matchId, host)
                 .andExpect(jsonPath("$.status").value("FINISHED"))
                 .andExpect(jsonPath("$.result.totalEnemiesKilled").value(50))
+                .andExpect(jsonPath("$.participants[?(@.hero == 'KNIGHT')].kills").value(20))
                 .andExpect(jsonPath("$.participants.length()").value(2));
 
         // Лобі знову відкрите — можна грати ще раз тим самим складом.
@@ -90,6 +100,15 @@ class LobbyAndMatchApiTest extends BackendTestBase {
                 .andExpect(jsonPath("$.state").value("OPEN"))
                 .andExpect(jsonPath("$.matchTicket").doesNotExist())
                 .andExpect(jsonPath("$.members[0].ready").value(false));
+    }
+
+    @Test
+    void unknownHeroIsRejected() throws Exception {
+        Player player = newPlayer();
+        String code = createLobby(player);
+        post(lobby(code) + "/hero", player, "{\"hero\":\"DRAGON\"}").andExpect(status().isBadRequest());
+        post(lobby(code) + "/hero", player, "{}").andExpect(status().isBadRequest());
+        post(lobby(code) + "/hero", newPlayer(), "{\"hero\":\"MAGE\"}").andExpect(status().is4xxClientError());
     }
 
     @Test

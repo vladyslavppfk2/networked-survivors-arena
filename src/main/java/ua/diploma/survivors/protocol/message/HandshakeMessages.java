@@ -63,7 +63,10 @@ public final class HandshakeMessages {
     /**
      * Сервер прийняв гравця. Тут усе, що клієнту треба знати, щоб почати грати:
      * хто він, як часто тікає сервер і які оптимізації реплікації ввімкнені
-     * (від цього залежить, як декодувати снапшоти).
+     * (від цього залежить, як декодувати снапшоти), яка карта.
+     *
+     * <p>Самої карти тут немає: вона є в клієнта. Хеш потрібен, щоб стара версія клієнта не грала
+     * з невидимими стінами, а чесно сказала про це. Порожня назва — арена без перешкод.
      */
     public record ConnectAccept(
             int sessionKey,
@@ -73,7 +76,9 @@ public final class HandshakeMessages {
             int snapshotInterval,
             int serverTick,
             int replicationFlags,
-            float arenaHalfSize) {
+            float arenaHalfSize,
+            int mapHash,
+            String mapName) {
 
         public void write(ByteBuffer buf) {
             buf.putInt(sessionKey);
@@ -84,6 +89,8 @@ public final class HandshakeMessages {
             buf.putInt(serverTick);
             buf.putShort((short) replicationFlags);
             buf.putFloat(arenaHalfSize);
+            buf.putInt(mapHash);
+            Payloads.putShortString(buf, mapName);
         }
 
         public static ConnectAccept read(ByteBuffer buf) {
@@ -95,7 +102,9 @@ public final class HandshakeMessages {
                     Payloads.u8(buf),
                     Payloads.i32(buf),
                     Payloads.u16(buf),
-                    Payloads.f32(buf));
+                    Payloads.f32(buf),
+                    Payloads.i32(buf),
+                    Payloads.shortString(buf));
         }
     }
 

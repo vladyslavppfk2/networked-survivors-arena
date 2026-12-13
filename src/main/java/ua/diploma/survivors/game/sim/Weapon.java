@@ -18,11 +18,20 @@ public enum Weapon {
 
     //    kind               proj  cooldown speed  damage reach radius  crit
     BOLT(Kind.AIMED_PROJECTILE, 0, 0.30f, 18f, 10f, 21.6f, 0.15f, 0.10f),
-    LASER(Kind.HITSCAN, -1, 0.60f, 0f, 18f, 12f, 0f, 0.15f),
+    LASER(Kind.HITSCAN, -1, 0.50f, 0f, 22f, 12f, 0f, 0.15f),
     NOVA(Kind.NOVA, 1, 2.00f, 10f, 8f, 9f, 0.20f, 0.05f),
-    AURA(Kind.AURA, -1, 0.50f, 0f, 4f, 2f, 0f, 0f);
+    AURA(Kind.AURA, -1, 0.50f, 0f, 4f, 2f, 0f, 0f),
+    /** Змах дугою: б'є всіх перед гравцем і відкидає їх. */
+    SWORD(Kind.MELEE, -1, 0.50f, 0f, 12f, 2.8f, 0f, 0.10f),
+    /** Важка сокира: летить недалеко, зате крізь кількох ворогів. */
+    AXE(Kind.AIMED_PROJECTILE, 2, 0.80f, 13f, 18f, 9f, 0.30f, 0.10f);
 
-    public enum Kind { AIMED_PROJECTILE, HITSCAN, NOVA, AURA }
+    public enum Kind { AIMED_PROJECTILE, HITSCAN, MELEE, NOVA, AURA }
+
+    /** Половина кута дуги меча: 65° в обидва боки від прицілу. */
+    public static final float MELEE_HALF_ARC = (float) Math.toRadians(65);
+    /** На скільки метрів меч відкидає звичайного ворога; великих — пропорційно менше. */
+    public static final float MELEE_KNOCKBACK = 1.6f;
 
     public static final int MAX_LEVEL = 5;
     public static final float CRIT_MULTIPLIER = 2f;
@@ -51,9 +60,17 @@ public enum Weapon {
         this.critChance = critChance;
     }
 
-    /** Чи стріляє зброя лише за кнопкою FIRE (інакше — сама, щойно перезарядилась). */
+    /**
+     * Основна зброя б'є лише за кнопкою FIRE і належить одному герою ({@link HeroStats}).
+     * Додаткова спрацьовує сама, щойно перезарядилась, і доступна всім через апгрейди.
+     */
     public boolean manual() {
-        return kind == Kind.AIMED_PROJECTILE || kind == Kind.HITSCAN;
+        return kind == Kind.AIMED_PROJECTILE || kind == Kind.HITSCAN || kind == Kind.MELEE;
+    }
+
+    /** Скількох ворогів снаряд може зачепити, перш ніж зникне. */
+    public int pierce(int level) {
+        return this == AXE ? 2 + level : 1;
     }
 
     public float damageAt(int level, float might) {

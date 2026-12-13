@@ -1,3 +1,4 @@
 # Локальна конфігурація для розробки. Вказуються лише відмінності від server-defaults.yaml.
 simulation:
   tickRate: 30
+  map: dungeon

@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import ua.diploma.survivors.backend.common.BackendProperties;
+import ua.diploma.survivors.protocol.Hero;
 import ua.diploma.survivors.protocol.ProtocolConstants;
 import ua.diploma.survivors.protocol.token.ConnectToken;
 import ua.diploma.survivors.protocol.token.ConnectTokens;
@@ -45,12 +46,12 @@ public class ConnectTokenIssuer {
                               Instant expiresAt, int protocolVersion) {
     }
 
-    public MatchTicket issue(UUID matchId, UUID userId, String displayName, List<UUID> roster) {
+    public MatchTicket issue(UUID matchId, UUID userId, String displayName, Hero hero, List<UUID> roster) {
         byte[] nonce = new byte[ConnectToken.NONCE_SIZE];
         random.nextBytes(nonce);
         Instant now = clock.instant();
         Instant expires = now.plus(server.connectTokenTtl());
-        byte[] token = ConnectTokens.sign(new ConnectToken(matchId, userId, displayName, roster,
+        byte[] token = ConnectTokens.sign(new ConnectToken(matchId, userId, displayName, hero, roster,
                 now.toEpochMilli(), expires.toEpochMilli(), nonce), key);
         return new MatchTicket(matchId, server.publicHost(), server.publicPort(),
                 Base64.getEncoder().encodeToString(token), expires, ProtocolConstants.PROTOCOL_VERSION);

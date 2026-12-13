@@ -4,11 +4,13 @@ import java.net.InetSocketAddress;
 import java.security.PrivateKey;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import tools.jackson.databind.JsonNode;
+import ua.diploma.survivors.protocol.Hero;
 import ua.diploma.survivors.protocol.message.SnapshotMessage;
 import ua.diploma.survivors.protocol.token.Ed25519Keys;
 import ua.diploma.survivors.protocol.transport.NetworkConditioner;
@@ -61,18 +63,21 @@ public final class Main {
                 0,
                 Long.parseLong(options.getOrDefault("seed", "1")));
 
+        List<Hero> heroes = Arrays.stream(options.getOrDefault("heroes", Hero.DEFAULT.name()).split(","))
+                .map(name -> Hero.valueOf(name.trim().toUpperCase(Locale.ROOT))).toList();
+
         String backendUrl = options.get("backend");
         if (backendUrl == null) {
             String[] hostPort = options.getOrDefault("server", "127.0.0.1:7777").split(":");
             InetSocketAddress server = new InetSocketAddress(hostPort[0], Integer.parseInt(hostPort[1]));
             PrivateKey key = Ed25519Keys.readPrivate(DevTokens.DEFAULT_DIR.resolve(DevTokens.PRIVATE_FILE));
-            play(server, DevTokens.issueForNewMatch(key, count, "bot"), seconds, network);
+            play(server, DevTokens.issueForNewMatch(key, count, "bot", heroes), seconds, network);
             return;
         }
 
         try (BackendClient backend = new BackendClient(backendUrl)) {
             List<BackendClient.Account> accounts = backend.registerAccounts(count);
-            List<BackendClient.Ticket> tickets = backend.startMatch(accounts);
+            List<BackendClient.Ticket> tickets = backend.startMatch(accounts, heroes);
             System.out.println("Backend: " + count + " accounts registered, match started from a lobby");
             play(tickets.getFirst().server(), tickets.stream().map(BackendClient.Ticket::connectToken).toList(),
                     seconds, network);
@@ -150,7 +155,7 @@ public final class Main {
         System.out.println("""
                 Usage:
                   gen-keys [--force]
-                  bots [--server host:port | --backend URL] [--count N] [--seconds S] [--latency MS] [--jitter MS] [--loss PCT] [--seed N]
+                  bots [--server host:port | --backend URL] [--count N] [--seconds S] [--heroes knight,archer,mage,dwarf] [--latency MS] [--jitter MS] [--loss PCT] [--seed N]
                 """);
     }
 }

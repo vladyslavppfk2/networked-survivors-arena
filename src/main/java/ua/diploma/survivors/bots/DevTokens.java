@@ -10,6 +10,7 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import ua.diploma.survivors.protocol.Hero;
 import ua.diploma.survivors.protocol.token.ConnectToken;
 import ua.diploma.survivors.protocol.token.ConnectTokens;
 import ua.diploma.survivors.protocol.token.Ed25519Keys;
@@ -46,8 +47,13 @@ public final class DevTokens {
         Files.writeString(publicFile, Ed25519Keys.encode(pair.getPublic()) + "\n", StandardCharsets.UTF_8);
     }
 
-    /** Токени для всіх учасників одного нового матчу. */
+    /** Токени для всіх учасників одного нового матчу; усі — базовим героєм. */
     public static List<byte[]> issueForNewMatch(PrivateKey key, int players, String namePrefix) {
+        return issueForNewMatch(key, players, namePrefix, List.of(Hero.DEFAULT));
+    }
+
+    /** @param heroes герої по черзі; якщо гравців більше, список повторюється */
+    public static List<byte[]> issueForNewMatch(PrivateKey key, int players, String namePrefix, List<Hero> heroes) {
         UUID matchId = UUID.randomUUID();
         List<UUID> roster = new ArrayList<>(players);
         for (int i = 0; i < players; i++) {
@@ -58,7 +64,8 @@ public final class DevTokens {
         for (int i = 0; i < players; i++) {
             byte[] nonce = new byte[ConnectToken.NONCE_SIZE];
             RANDOM.nextBytes(nonce);
-            ConnectToken token = new ConnectToken(matchId, roster.get(i), namePrefix + "-" + (i + 1), roster,
+            ConnectToken token = new ConnectToken(matchId, roster.get(i), namePrefix + "-" + (i + 1),
+                    heroes.get(i % heroes.size()), roster,
                     now, now + TOKEN_LIFETIME_MILLIS, nonce);
             tokens.add(ConnectTokens.sign(token, key));
         }

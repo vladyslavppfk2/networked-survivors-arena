@@ -13,6 +13,8 @@ public enum Upgrade {
     LASER(2, Weapon.LASER, Weapon.MAX_LEVEL),
     NOVA(3, Weapon.NOVA, Weapon.MAX_LEVEL),
     AURA(4, Weapon.AURA, Weapon.MAX_LEVEL),
+    SWORD(5, Weapon.SWORD, Weapon.MAX_LEVEL),
+    AXE(6, Weapon.AXE, Weapon.MAX_LEVEL),
 
     /** +20 до максимального HP (і стільки ж лікує одразу). */
     MAX_HP(16, null, 5),

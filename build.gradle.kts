@@ -83,7 +83,9 @@ registerProgram("runBackend", "backend.BackendApplication", "REST API (HTTP 8080
 registerProgram("bots", "bots.Main", "Боти; параметри: --args=\"--count 3 --seconds 30\"")
 registerProgram("genKeys", "bots.Main", "Створює dev-ключі в dev-keys/", "gen-keys")
 registerProgram("generateMovementVectors", "game.sim.MovementVectors",
-    "Оновлює shared-protocol/movement-vectors/player-movement.json")
+    "Оновлює еталонні траєкторії в shared-protocol/movement-vectors/")
+registerProgram("generateSnapshotVectors", "protocol.replication.SnapshotVectors",
+    "Оновлює shared-protocol/test-vectors/snapshots.json")
 
 // Усі jar-и в одній папці: звідси їх бере Dockerfile.
 tasks.register<Sync>("collectJars") {

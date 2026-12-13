@@ -47,7 +47,7 @@ class PacketFramingTest {
     @Test
     void wrongVersionIsRejected() {
         byte[] packet = buildPing();
-        packet[2] = 2;
+        packet[2]++;
         assertThatThrownBy(() -> PacketReader.readHeader(packet, packet.length))
                 .isInstanceOf(ProtocolException.class)
                 .hasMessageContaining("version");

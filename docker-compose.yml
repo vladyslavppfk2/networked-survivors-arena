@@ -52,6 +52,8 @@ services:
       SURVIVORS_BACKEND_BASE_URL: http://backend:8080
       SURVIVORS_BACKEND_SECRET: ${GAME_SERVER_SECRET:?GAME_SERVER_SECRET must be set in .env}
       SURVIVORS_MATCH_DURATION_SECONDS: ${MATCH_DURATION_SECONDS:-600}
+      # Карта для звичайної гри; none — порожня арена, як в експериментах.
+      SURVIVORS_SIMULATION_MAP: ${GAME_MAP:-dungeon}
       LOG_LEVEL: ${GAME_SERVER_LOG_LEVEL:-INFO}
     volumes:
       # Публічний ключ для перевірки connect token-ів, підписаних backend-ом.

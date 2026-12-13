@@ -92,6 +92,37 @@ public final class GameplayMessages {
         }
     }
 
+    /**
+     * {@code CHESTS}: де зараз стоять сундуки. Біт i — i-те місце на карті; самі місця клієнт знає
+     * з карти. Завжди повний набір, а не зміна: так повідомлення годиться і тому, хто щойно зайшов.
+     */
+    public record Chests(int mask) {
+        public byte[] encode() {
+            return buffer(4).putInt(mask).array();
+        }
+
+        public static Chests decode(byte[] data) {
+            return new Chests(Payloads.i32(wrap(data)));
+        }
+    }
+
+    /** Що ще лежить у сундуку, крім золота. Діє на всю живу команду, тож через сундук не сваряться. */
+    public enum ChestBonus { HEAL, EXPERIENCE, FURY }
+
+    /** {@code CHEST_OPENED}: гравець {@code clientIndex} відкрив сундук на місці {@code spot}. */
+    public record ChestOpened(int spot, int clientIndex, int gold, ChestBonus bonus) {
+        public byte[] encode() {
+            return buffer(5).put((byte) spot).put((byte) clientIndex).putShort((short) gold)
+                    .put((byte) bonus.ordinal()).array();
+        }
+
+        public static ChestOpened decode(byte[] data) {
+            ByteBuffer buf = wrap(data);
+            return new ChestOpened(Payloads.u8(buf), Payloads.u8(buf), Payloads.u16(buf),
+                    enumAt(ChestBonus.values(), Payloads.u8(buf)));
+        }
+    }
+
     public enum Outcome { VICTORY, DEFEAT, ABORTED }
 
     /** Чим закінчився матч для конкретного гравця (значення збігаються з DATABASE.md). */

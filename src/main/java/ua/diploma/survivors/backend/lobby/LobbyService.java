@@ -15,11 +15,13 @@ import org.springframework.transaction.event.TransactionalEventListener;
 import ua.diploma.survivors.backend.common.ApiException;
 import ua.diploma.survivors.backend.common.BackendProperties;
 import ua.diploma.survivors.backend.lobby.Lobby.Member;
-import ua.diploma.survivors.backend.match.ConnectTokenIssuer;
 import ua.diploma.survivors.backend.match.ConnectTokenIssuer.MatchTicket;
+import ua.diploma.survivors.backend.match.ConnectTokenIssuer;
 import ua.diploma.survivors.backend.match.MatchClosedEvent;
+import ua.diploma.survivors.backend.match.MatchService.Entrant;
 import ua.diploma.survivors.backend.match.MatchService;
 import ua.diploma.survivors.backend.player.ProfileService;
+import ua.diploma.survivors.protocol.Hero;
 import ua.diploma.survivors.protocol.token.ConnectToken;
 
 /**
@@ -56,7 +58,7 @@ class LobbyService {
 
     enum LobbyState { OPEN, IN_MATCH }
 
-    record MemberView(UUID userId, String displayName, boolean ready, boolean host) {
+    record MemberView(UUID userId, String displayName, Hero hero, boolean ready, boolean host) {
     }
 
     /** {@code matchTicket} у кожного свій і з'являється, щойно матч стартував. */
@@ -104,6 +106,15 @@ class LobbyService {
         return view(lobby, userId);
     }
 
+    /** Після старту героя не змінити: він уже записаний в учасниках матчу і в квитках. */
+    synchronized LobbyView setHero(String code, UUID userId, Hero hero) {
+        Lobby lobby = find(code);
+        Member member = requireMember(lobby, userId);
+        requireOpen(lobby);
+        member.hero = hero;
+        return view(lobby, userId);
+    }
+
     synchronized LobbyView get(String code, UUID userId) {
         Lobby lobby = find(code);
         requireMember(lobby, userId);
@@ -120,9 +131,8 @@ class LobbyService {
         if (!lobby.members.stream().allMatch(m -> m.ready)) {
             throw ApiException.conflict("NOT_ALL_READY", "Every player must be ready");
         }
-        List<UUID> roster = lobby.members.stream().map(m -> m.userId).toList();
-        lobby.matchId = matches.create(roster);
-        lobby.matchRoster = roster;
+        lobby.matchId = matches.create(lobby.members.stream().map(m -> new Entrant(m.userId, m.hero)).toList());
+        lobby.matchRoster = lobby.members.stream().map(m -> m.userId).toList();
     }
 
     /** Викликається після коміту: доки результат не збережено, наступну гру не починаємо. */
@@ -190,12 +200,14 @@ class LobbyService {
     }
 
     private LobbyView view(Lobby lobby, UUID viewer) {
+        Member self = lobby.find(viewer);
         List<MemberView> members = lobby.members.stream()
-                .map(m -> new MemberView(m.userId, m.displayName, m.ready, m.userId.equals(lobby.hostId())))
+                .map(m -> new MemberView(m.userId, m.displayName, m.hero, m.ready,
+                        m.userId.equals(lobby.hostId())))
                 .toList();
         // Квиток щоразу новий: він діє секунди, а гравцю може знадобитися перепідключитись посеред матчу.
         MatchTicket ticket = lobby.inMatch()
-                ? tickets.issue(lobby.matchId, viewer, lobby.find(viewer).displayName, lobby.matchRoster)
+                ? tickets.issue(lobby.matchId, viewer, self.displayName, self.hero, lobby.matchRoster)
                 : null;
         return new LobbyView(lobby.code, lobby.inMatch() ? LobbyState.IN_MATCH : LobbyState.OPEN, members, ticket);
     }

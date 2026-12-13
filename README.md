@@ -2,13 +2,13 @@
 
 Кооперативна top-down survivors-like гра на 2–4 гравці з **авторитетним Java-сервером** і Unity-клієнтом. Головна мета проєкту — не стільки сама гра, скільки **дослідження та порівняння методів синхронізації ігрового стану**: client-side prediction, reconciliation, interpolation, lag compensation, delta compression, quantization, interest management.
 
-> **Статус:** уся серверна частина готова (Phase 1–7): авторитетний game server з повною кооперативною грою і техніками оптимізації реплікації та backend з акаунтами, лобі й історією матчів. Перевірено ботами наскрізь — від реєстрації до результату в базі. Unity-клієнт і експерименти — попереду. Див. [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md), а що де лежить — [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md).
+> **Статус:** уся серверна частина готова (Phase 1–7): авторитетний game server з повною кооперативною грою і техніками оптимізації реплікації та backend з акаунтами, лобі й історією матчів. Перевірено ботами наскрізь — від реєстрації до результату в базі. Прототип Unity-клієнта вже грає (герої, карта зі стінами й сундуками); магазин, прокачка й експерименти — попереду. Див. [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md), а що де лежить — [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md).
 
 ## Компоненти
 
 | Компонент | Технологія | Роль |
 |---|---|---|
-| `unity-client/` | Unity 6 LTS, C# | Рендеринг, ввід, prediction, interpolation, UI |
+| [networked-survivors-client](https://github.com/vladyslavppfk2/networked-survivors-client) (окремий репозиторій) | Unity 6, C# | Рендеринг, ввід, prediction, interpolation, UI |
 | `game` | Java 25, NIO UDP | Авторитетна симуляція матчу |
 | `protocol` | Java | Реалізація протоколу, спільна для сервера, backend і ботів |
 | `backend` | Spring Boot, JPA, Flyway | Акаунти, лобі, історія матчів, статистика |
@@ -30,6 +30,8 @@
 | [NETWORK_SYNCHRONIZATION.md](docs/NETWORK_SYNCHRONIZATION.md) | Prediction, reconciliation, interpolation, lag compensation + sequence-діаграми |
 | [GAME_SERVER.md](docs/GAME_SERVER.md) | Модулі сервера, потоки, ігровий цикл, пам'ять |
 | [UNITY_CLIENT.md](docs/UNITY_CLIENT.md) | Архітектура клієнта |
+| [GAME_DESIGN.md](docs/GAME_DESIGN.md) | Герої, карта, магазин, прокачка: рішення і план |
+| [ART.md](docs/ART.md) | Графіка: який спрайт для чого, ліцензія |
 | [BACKEND_API.md](docs/BACKEND_API.md) | REST API, автентифікація, лобі, інтеграція з game server |
 | [DATABASE.md](docs/DATABASE.md) | Схема PostgreSQL, міграції, що і коли зберігається |
 | [PERFORMANCE.md](docs/PERFORMANCE.md) | Стратегії оптимізації реплікації, оцінки трафіку, метрики |
@@ -137,6 +139,8 @@ Invoke-RestMethod http://127.0.0.1:8081/health
 ```powershell
 .\gradlew.bat bots --args="--count 3 --seconds 60 --latency 50 --jitter 5 --loss 3"
 ```
+
+Боти грають лучницею; інших героїв задає `--heroes knight,archer,mage,dwarf`.
 
 Що має бути у звіті ботів: усі `CONNECTED`; `snaps` росте приблизно на 15 за секунду; `rtt` ≈ 2 × latency + кілька мс; `enemies` > 0 після відліку; `kills` і `lvl` ростуть. Журнал сервера — `docker compose logs game-server` (фази матчу, хвилі, підсумок); метрики — CSV у `metrics/`.
 

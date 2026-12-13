@@ -5,10 +5,14 @@ import static org.assertj.core.api.Assertions.within;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import ua.diploma.survivors.game.ServerConfig;
 import ua.diploma.survivors.game.ServerConfig.SpawnMode;
+import ua.diploma.survivors.protocol.Hero;
 import ua.diploma.survivors.protocol.message.GameEvent;
+import ua.diploma.survivors.protocol.message.GameplayMessages.ChestBonus;
+import ua.diploma.survivors.protocol.message.GameplayMessages.ChestOpened;
 import ua.diploma.survivors.protocol.message.GameplayMessages.FinalStatus;
 import ua.diploma.survivors.protocol.message.GameplayMessages.MatchEnd;
 import ua.diploma.survivors.protocol.message.GameplayMessages.Outcome;
@@ -22,7 +26,7 @@ import ua.diploma.survivors.protocol.replication.Quantization;
 class WorldTest {
 
     private static final ServerConfig.Simulation SIMULATION =
-            new ServerConfig.Simulation(30, 2, 1, 50f, 512, 256, 512);
+            new ServerConfig.Simulation(30, 2, 1, 50f, "none", 512, 256, 512);
     /** Режим frozen з нулем ворогів: світ нікого не спавнить сам, вороги — лише ті, кого поставив тест. */
     private static final ServerConfig.Spawning NO_SPAWNING = new ServerConfig.Spawning(SpawnMode.FROZEN, 0, 0, 0, 60);
     private static final ServerConfig.MatchRules RULES = new ServerConfig.MatchRules(30, 3, 600, 5, false);
@@ -154,6 +158,98 @@ class WorldTest {
         // Промінь закінчується на краю ворога, а не летить на всю дальність.
         assertThat(beam.length()).isCloseTo(8 - EnemyArchetype.GRUNT.radius, within(0.1f));
         assertThat(player.damageDealt).isPositive();
+    }
+
+    @Test
+    void swordHitsEveryoneInArcAndPushesThemBack() {
+        PlayerEntity knight = world.addPlayer(0, Hero.KNIGHT, 0, 0);
+        int ahead = world.enemies().spawn(EnemyArchetype.BRUTE, 2, 0, 0);
+        int aside = world.enemies().spawn(EnemyArchetype.BRUTE, 1.5f, 1.8f, 0);
+        int behind = world.enemies().spawn(EnemyArchetype.BRUTE, -2, 0, 0);
+        int tooFar = world.enemies().spawn(EnemyArchetype.BRUTE, 4, 0, 0);
+
+        world.step(FIRE_EAST);
+
+        float full = EnemyArchetype.BRUTE.baseHp;
+        assertThat(world.enemies().hp[ahead]).isLessThanOrEqualTo(full - Weapon.SWORD.damage);
+        assertThat(world.enemies().hp[aside]).isLessThanOrEqualTo(full - Weapon.SWORD.damage);
+        assertThat(world.enemies().hp[behind]).isEqualTo(full);
+        assertThat(world.enemies().hp[tooFar]).isEqualTo(full);
+        assertThat(world.enemies().posX[ahead]).as("pushed away despite walking to the player").isGreaterThan(2.2f);
+        assertThat(world.events()).contains(new GameEvent.MeleeSwing(0, 0));
+        assertThat(world.projectiles().count()).isZero();
+        assertThat(knight.damageDealt).isPositive();
+    }
+
+    /** Дуга переходить через кут ±180°: саме там наївне порівняння кутів помиляється. */
+    @Test
+    void swordArcWorksAcrossAngleWrap() {
+        world.addPlayer(0, Hero.KNIGHT, 0, 0);
+        int enemy = world.enemies().spawn(EnemyArchetype.BRUTE, -2, -0.3f, 0);
+        InputCommand west = new InputCommand(0, 0, InputCommand.AIM_STEPS / 2 - 40, InputCommand.FIRE, 0);
+
+        world.step(new InputCommand[]{west, null, null, null});
+
+        assertThat(world.enemies().hp[enemy]).isLessThan(EnemyArchetype.BRUTE.baseHp);
+    }
+
+    @Test
+    void axeFliesThroughSeveralEnemiesHittingEachOnce() {
+        world.addPlayer(0, Hero.DWARF, 0, 0);
+        int[] row = new int[5];
+        for (int i = 0; i < row.length; i++) {
+            row[i] = world.enemies().spawn(EnemyArchetype.BRUTE, 2 + i * 1.5f, 0, 0);
+        }
+        List<GameEvent> events = new ArrayList<>();
+        world.step(FIRE_EAST);
+        events.addAll(world.events());
+        for (int t = 0; t < 25; t++) {
+            world.step(IDLE);
+            events.addAll(world.events());
+        }
+
+        List<Integer> hit = events.stream().filter(GameEvent.Hit.class::isInstance).map(GameEvent.Hit.class::cast)
+                .filter(h -> !h.targetIsPlayer()).map(GameEvent.Hit::targetId).toList();
+        assertThat(hit).as("level 1 axe pierces three, each once").containsExactly(row[0], row[1], row[2]);
+        assertThat(world.projectiles().count()).isZero();
+    }
+
+    @Test
+    void heroesDifferInHealthSpeedAndWeapon() {
+        for (Hero hero : Hero.values()) {
+            PlayerEntity player = new PlayerEntity(0, hero, 0, 0);
+            assertThat(player.hp).isEqualTo(player.maxHp()).isEqualTo(HeroStats.of(hero).maxHp());
+            assertThat(player.moveSpeed()).isEqualTo(HeroStats.of(hero).moveSpeed());
+            assertThat(player.upgradeLevel(Upgrade.forWeapon(HeroStats.of(hero).weapon()))).isEqualTo(1);
+        }
+        assertThat(Stream.of(Hero.values()).map(h -> HeroStats.of(h).weapon())).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void mainWeaponOfAnotherHeroIsNeverOffered() {
+        PlayerEntity knight = new PlayerEntity(0, Hero.KNIGHT, 0, 0);
+        assertThat(Stream.of(Upgrade.values()).filter(knight::canTake))
+                .contains(Upgrade.SWORD, Upgrade.NOVA, Upgrade.AURA)
+                .doesNotContain(Upgrade.BOLT, Upgrade.LASER, Upgrade.AXE);
+    }
+
+    @Test
+    void returningPlayerKeepsHeroAndUpgrades() {
+        PlayerEntity first = world.addPlayer(0, Hero.MAGE, 0, 0);
+        first.upgradeLevels[Upgrade.MIGHT.ordinal()] = 2;
+        world.removePlayer(0);
+
+        PlayerEntity again = world.addPlayer(0, Hero.KNIGHT, 5, 5);
+
+        assertThat(again.hero).isEqualTo(Hero.MAGE);
+        assertThat(again.upgradeLevel(Upgrade.MIGHT)).isEqualTo(2);
+    }
+
+    @Test
+    void piercingNeverExceedsHitMemory() {
+        for (Weapon weapon : Weapon.values()) {
+            assertThat(weapon.pierce(Weapon.MAX_LEVEL)).isBetween(1, ProjectileStore.MAX_PIERCE);
+        }
     }
 
     @Test
@@ -324,7 +420,7 @@ class WorldTest {
         PlayerEntity player = safe.addPlayer(0, 0, 0);
         safe.enemies().spawn(EnemyArchetype.BRUTE, 0.5f, 0, 0);
         stepTicks(safe, 300);
-        assertThat(player.hp).isEqualTo(PlayerEntity.BASE_HP);
+        assertThat(player.hp).isEqualTo(player.maxHp());
     }
 
     // ------------------------------------------------------------------------------------
@@ -404,7 +500,117 @@ class WorldTest {
         }
     }
 
+    // ------------------------------------------------------------------------------------
+    // Карта і сундуки
+    // ------------------------------------------------------------------------------------
+
+    private World worldWith(GameMap map) {
+        return new World(new ServerConfig.Simulation(30, 2, 1, 20f, "test", 512, 256, 512), map, NO_SPAWNING, RULES, 1,
+                listener, false);
+    }
+
+    @Test
+    void enemiesWalkAroundTheWall() {
+        // «Кишеня», відкрита від гравця: навпростець ворог застряг би на її дні назавжди.
+        GameMap map = GameMapTest.map(new int[]{5, -6, 2, 12}, new int[]{7, 4, 8, 2}, new int[]{7, -6, 8, 2});
+        for (EnemyArchetype type : EnemyArchetype.values()) {
+            World w = worldWith(map);
+            w.addPlayer(0, 0, 0);
+            int enemy = w.enemies().spawn(type, 8, 0, 0);
+            float closest = Float.MAX_VALUE;
+            for (int t = 0; t < 30 * 40; t++) {
+                w.step(IDLE);
+                closest = Math.min(closest, (float) Math.hypot(w.enemies().posX[enemy], w.enemies().posY[enemy]));
+            }
+            assertThat(closest).as("%s reaches the player", type).isLessThan(type.radius + PlayerEntity.RADIUS);
+        }
+    }
+
+    @Test
+    void wallStopsEveryWeaponExceptAura() {
+        GameMap map = GameMapTest.map(new int[]{5, -6, 1, 12});
+        for (Hero hero : Hero.values()) {
+            World w = worldWith(map);
+            w.addPlayer(0, hero, 4.5f, 0);
+            int enemy = w.enemies().spawn(EnemyArchetype.BRUTE, 6.75f, 0, 0);
+            for (int t = 0; t < 60; t++) {
+                w.enemies().posX[enemy] = 6.75f; // тримаємо ворога просто за стіною
+                w.enemies().posY[enemy] = 0;
+                w.step(FIRE_EAST);
+            }
+            assertThat(w.enemies().hp[enemy]).as("%s does not hit through the wall", hero)
+                    .isEqualTo(EnemyArchetype.BRUTE.baseHp);
+        }
+    }
+
+    @Test
+    void enemiesAppearOnlyWhereTheyFit() {
+        GameMap dungeon = GameMap.load("dungeon");
+        World w = new World(SIMULATION, dungeon, new ServerConfig.Spawning(SpawnMode.WAVES, 0, 400, 4, 2), RULES, 5,
+                listener, false);
+        w.addPlayer(0, 0, 0);
+        for (int t = 0; t < 30 * 40; t++) {
+            w.step(IDLE);
+            for (int i = 0; i < w.enemies().highWater(); i++) {
+                if (w.enemies().alive[i]) {
+                    assertThat(dungeon.fits(w.enemies().posX[i], w.enemies().posY[i],
+                            w.enemies().type(i).radius - 0.01f)).isTrue();
+                }
+            }
+        }
+        assertThat(w.enemies().count()).isGreaterThan(100);
+    }
+
+    @Test
+    void chestOpensAfterTwoSecondsNearbyAndReturnsWithNewWave() {
+        GameMap dungeon = GameMap.load("dungeon");
+        World w = new World(SIMULATION, dungeon, new ServerConfig.Spawning(SpawnMode.WAVES, 0, 0, 0, 4), RULES, 5,
+                listener, false);
+        assertThat(Integer.bitCount(w.chestMask())).isEqualTo(Chests.ACTIVE);
+        int spot = Integer.numberOfTrailingZeros(w.chestMask());
+        PlayerEntity player = w.addPlayer(0, dungeon.chestX[spot], dungeon.chestY[spot]);
+
+        for (int t = 0; t < 59; t++) {
+            w.step(IDLE);
+        }
+        assertThat(listener.opened).isEmpty();
+        w.step(IDLE);
+
+        assertThat(listener.opened).hasSize(1);
+        assertThat(listener.opened.getFirst().spot()).isEqualTo(spot);
+        assertThat(w.chestGold()).isEqualTo(listener.opened.getFirst().gold()).isPositive();
+        assertThat(listener.opened.getFirst().bonus()).as("nobody needs healing").isNotEqualTo(ChestBonus.HEAL);
+        assertThat(w.chestMask() >> spot & 1).isZero();
+        assertThat(player.isAlive()).isTrue();
+
+        for (int t = 0; t < 61; t++) {
+            w.step(IDLE);
+        }
+        assertThat(w.wave()).isEqualTo(2);
+        assertThat(Integer.bitCount(w.chestMask())).isEqualTo(Chests.ACTIVE);
+        assertThat(w.chestMask() >> spot & 1).as("not under the player's feet").isZero();
+        assertThat(listener.chestMask).isEqualTo(w.chestMask());
+    }
+
+    @Test
+    void openArenaHasNoChests() {
+        assertThat(world.chestMask()).isZero();
+    }
+
     private static final class RecordingListener implements WorldListener {
+        final List<ChestOpened> opened = new ArrayList<>();
+        int chestMask;
+
+        @Override
+        public void onChestsChanged(int mask) {
+            chestMask = mask;
+        }
+
+        @Override
+        public void onChestOpened(ChestOpened event) {
+            opened.add(event);
+        }
+
         final List<Integer> waves = new ArrayList<>();
         /** {offerId, upgrade1, upgrade2, upgrade3} */
         final List<int[]> offers = new ArrayList<>();

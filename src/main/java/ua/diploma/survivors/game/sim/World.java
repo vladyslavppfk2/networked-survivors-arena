@@ -4,12 +4,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.SplittableRandom;
 import ua.diploma.survivors.game.ServerConfig;
+import ua.diploma.survivors.protocol.Hero;
 import ua.diploma.survivors.protocol.message.GameEvent;
-import ua.diploma.survivors.protocol.message.GameplayMessages;
+import ua.diploma.survivors.protocol.message.GameplayMessages.ChestBonus;
+import ua.diploma.survivors.protocol.message.GameplayMessages.ChestOpened;
 import ua.diploma.survivors.protocol.message.GameplayMessages.FinalStatus;
 import ua.diploma.survivors.protocol.message.GameplayMessages.MatchEnd;
 import ua.diploma.survivors.protocol.message.GameplayMessages.Outcome;
 import ua.diploma.survivors.protocol.message.GameplayMessages.PlayerResult;
+import ua.diploma.survivors.protocol.message.GameplayMessages;
 import ua.diploma.survivors.protocol.message.InputCommand;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.EnemyState;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.PickupState;
@@ -30,10 +33,10 @@ import ua.diploma.survivors.protocol.replication.Quantization;
  *   <li>хвилі (і повернення загиблих на початку нової);</li>
  *   <li>гравці, що лежать: підйом товаришем або смерть за таймером;</li>
  *   <li>рух гравців і стрільба;</li>
- *   <li>AI ворогів: до найближчого гравця + розштовхування один від одного;</li>
+ *   <li>AI ворогів: до найближчого гравця в обхід стін + розштовхування один від одного;</li>
  *   <li>снаряди: рух і влучання;</li>
  *   <li>контактна шкода гравцям;</li>
- *   <li>збирання кристалів досвіду;</li>
+ *   <li>збирання кристалів досвіду і відкриття сундуків;</li>
  *   <li>спавн нових ворогів.</li>
  * </ol>
  * Порядок важливий: наприклад, снаряди рухаються вже після ворогів, тож куля «бачить» ворога
@@ -68,6 +71,18 @@ public final class World {
     private static final int HEAL_AMOUNT = 30;
     private static final int MAX_HP_BONUS_HEAL = 20;
 
+    private static final float FLOW_REBUILD_SECONDS = 0.2f;
+    /** Далі за це не перевіряємо, чи видно гравця напряму: обхід стін підкаже не гірше. */
+    private static final float DIRECT_CHASE_DISTANCE = 20f;
+    /** Скільки разів шукаємо вільне місце для ворога, перш ніж відкласти спавн до наступного тіку. */
+    private static final int SPAWN_ATTEMPTS = 8;
+
+    private static final int CHEST_GOLD_BASE = 20;
+    private static final int CHEST_GOLD_PER_WAVE = 5;
+    private static final float CHEST_HEAL_FRACTION = 0.4f;
+    private static final float FURY_SECONDS = 15f;
+    private static final float FURY_DAMAGE = 1.5f;
+
     private static final float SPAWN_DISTANCE_MIN = 16f;
     private static final float SPAWN_DISTANCE_MAX = 20f;
     private static final float PICKUP_LIFETIME_SECONDS = 60f;
@@ -83,7 +98,7 @@ public final class World {
 
     private final int tickRate;
     private final float dt;
-    private final float arenaHalfSize;
+    private final GameMap map;
     private final ServerConfig.MatchRules rules;
     private final ServerConfig.Spawning spawning;
     private final WaveDirector waves;
@@ -97,8 +112,14 @@ public final class World {
     private final ProjectileStore projectiles;
     private final PickupStore pickups;
     private final SpatialGrid enemyGrid;
+    /** Обхід стін; {@code null}, якщо на карті їх немає. */
+    private final FlowField flow;
+    private final int flowRebuildTicks;
+    private final Chests chests;
     /** Буфер для результатів запиту до сітки — один на весь світ, щоб не алокувати щоразу. */
     private final int[] nearby = new int[512];
+    /** Так само один на світ: сюди {@link GameMap#move} і {@link FlowField#target} пишуть точку. */
+    private final float[] point = new float[2];
     private final List<GameEvent> events = new ArrayList<>();
 
     /** Історія позицій ворогів для lag compensation; {@code null}, якщо її вимкнено. */
@@ -112,6 +133,10 @@ public final class World {
     private int nextOfferId = 1;
     private int totalSpawned;
     private int totalKilled;
+    /** Золото із сундуків — спільне на всю команду. */
+    private int chestGold;
+    /** До цього тіку вся команда б'є сильніше (бонус сундука). */
+    private int furyUntilTick;
 
     public World(ServerConfig.Simulation simulation, ServerConfig.Spawning spawning, ServerConfig.MatchRules rules,
                  long seed, WorldListener listener) {
@@ -123,9 +148,14 @@ public final class World {
      */
     public World(ServerConfig.Simulation simulation, ServerConfig.Spawning spawning, ServerConfig.MatchRules rules,
                  long seed, WorldListener listener, boolean lagCompensation) {
+        this(simulation, GameMap.open(simulation.arenaHalfSize()), spawning, rules, seed, listener, lagCompensation);
+    }
+
+    public World(ServerConfig.Simulation simulation, GameMap map, ServerConfig.Spawning spawning,
+                 ServerConfig.MatchRules rules, long seed, WorldListener listener, boolean lagCompensation) {
         this.tickRate = simulation.tickRate();
         this.dt = simulation.tickSeconds();
-        this.arenaHalfSize = simulation.arenaHalfSize();
+        this.map = map;
         this.rules = rules;
         this.spawning = spawning;
         this.waves = new WaveDirector(spawning, tickRate);
@@ -135,7 +165,11 @@ public final class World {
         this.enemies = new EnemyStore(simulation.enemyCapacity(), reuseDelay);
         this.projectiles = new ProjectileStore(simulation.projectileCapacity(), reuseDelay);
         this.pickups = new PickupStore(simulation.pickupCapacity(), reuseDelay);
-        this.enemyGrid = new SpatialGrid(arenaHalfSize, GRID_CELL_SIZE, simulation.enemyCapacity());
+        this.enemyGrid = new SpatialGrid(map.halfSize, GRID_CELL_SIZE, simulation.enemyCapacity());
+        this.flow = map.hasWalls() ? new FlowField(map) : null;
+        this.flowRebuildTicks = Math.max(1, Math.round(FLOW_REBUILD_SECONDS * tickRate));
+        this.chests = new Chests(map);
+        this.chests.refill(players, random);
         this.maxRewindTicks = Math.round(MAX_REWIND_SECONDS * tickRate);
         this.history = lagCompensation ? new PositionHistory(maxRewindTicks + 2, simulation.enemyCapacity()) : null;
     }
@@ -144,13 +178,20 @@ public final class World {
     // Гравці
     // ------------------------------------------------------------------------------------
 
-    /** Додає гравця. Якщо він уже грав у цьому матчі й вийшов — повертає йому того самого персонажа. */
     public PlayerEntity addPlayer(int slot, float x, float y) {
+        return addPlayer(slot, Hero.DEFAULT, x, y);
+    }
+
+    /**
+     * Додає гравця. Якщо він уже грав у цьому матчі й вийшов — повертає йому того самого персонажа
+     * з усіма апгрейдами (і тим самим героєм: серед матчу його не змінюють).
+     */
+    public PlayerEntity addPlayer(int slot, Hero hero, float x, float y) {
         if (departed[slot] != null) {
             players[slot] = departed[slot];
             departed[slot] = null;
         } else if (players[slot] == null) {
-            players[slot] = new PlayerEntity(slot, x, y);
+            players[slot] = new PlayerEntity(slot, hero, x, y);
         }
         return players[slot];
     }
@@ -196,6 +237,9 @@ public final class World {
         if (waves.update(runningTicks)) {
             listener.onWaveStarted(waves.wave());
             respawnFallenPlayers();
+            if (chests.refill(players, random)) {
+                listener.onChestsChanged(chests.mask());
+            }
         }
         updateDownedPlayers();
         // Сітку будуємо до ходу гравців: лазер і аура б'ють одразу, і мають бачити також
@@ -209,6 +253,9 @@ public final class World {
             }
         }
 
+        if (flow != null && runningTicks % flowRebuildTicks == 1 % flowRebuildTicks) {
+            flow.rebuild(players);
+        }
         moveEnemies();
         // Вороги посунулись — сітку будуємо заново, інакше кулі й дотики перевірялись би
         // по позиціях з минулого тіку.
@@ -216,6 +263,7 @@ public final class World {
         moveProjectiles();
         applyContactDamage();
         collectPickups();
+        openChests();
         spawnEnemies();
         if (history != null) {
             // Записуємо кінцевий стан тіку — саме його клієнт побачить у снапшоті з цим тіком.
@@ -282,8 +330,12 @@ public final class World {
             if (anchor == null) {
                 return; // живих немає — матч і так от-от закінчиться поразкою
             }
-            player.posX = clampToArena(anchor.posX + (random.nextBoolean() ? 1.5f : -1.5f));
-            player.posY = clampToArena(anchor.posY);
+            float x = clampToArena(anchor.posX + (random.nextBoolean() ? 1.5f : -1.5f));
+            // Поруч може бути стіна. Місце, де стоїть товариш, вільне завжди: гравці один одному не заважають.
+            boolean free = map.clearPath(anchor.posX, anchor.posY, x, anchor.posY, PlayerEntity.RADIUS)
+                    && map.fits(x, anchor.posY, PlayerEntity.RADIUS);
+            player.posX = free ? x : anchor.posX;
+            player.posY = anchor.posY;
             revive(player, RESPAWN_HP_FRACTION);
         }
     }
@@ -322,7 +374,7 @@ public final class World {
             player.velY = 0;
             return;
         }
-        PlayerMovement.step(player, command, dt, arenaHalfSize);
+        PlayerMovement.step(player, command, dt, map);
 
         for (Weapon weapon : Weapon.values()) {
             int level = player.weaponLevel(weapon);
@@ -333,8 +385,9 @@ public final class World {
                 continue;
             }
             boolean fired = switch (weapon.kind) {
-                case AIMED_PROJECTILE -> fireBolt(player, weapon, level, command.aimAngle());
+                case AIMED_PROJECTILE -> shoot(player, weapon, level, command.aimAngle());
                 case HITSCAN -> fireLaser(player, weapon, level, command.aimAngle(), viewTick);
+                case MELEE -> swing(player, weapon, level, command.aimAngle(), viewTick);
                 case NOVA -> fireNova(player, weapon, level);
                 case AURA -> pulseAura(player, weapon, level);
             };
@@ -345,12 +398,12 @@ public final class World {
         }
     }
 
-    private boolean fireBolt(PlayerEntity player, Weapon weapon, int level, int aimAngle) {
+    private boolean shoot(PlayerEntity player, Weapon weapon, int level, int aimAngle) {
         float angle = InputCommand.aimToRadians(aimAngle);
         // Снаряд з'являється на краю «тіла» гравця, а не в центрі — так виглядає природніше.
         float x = player.posX + (float) Math.cos(angle) * PlayerEntity.RADIUS;
         float y = player.posY + (float) Math.sin(angle) * PlayerEntity.RADIUS;
-        return spawnProjectile(weapon, weapon.damageAt(level, player.might()), player, x, y, angle) >= 0;
+        return spawnProjectile(weapon, level, weapon.damageAt(level, might(player)), player, x, y, angle) >= 0;
     }
 
     /**
@@ -361,12 +414,14 @@ public final class World {
      * починає вести снаряд з <i>точно</i> тієї ж точки, що й сервер, і траєкторії не розходяться.
      * Прив'язка діє в усіх режимах, щоб експерименти порівнювали однакову гру.
      */
-    private int spawnProjectile(Weapon weapon, float damage, PlayerEntity owner, float x, float y, float angle) {
+    private int spawnProjectile(Weapon weapon, int level, float damage, PlayerEntity owner, float x, float y,
+                                float angle) {
         int direction = Quantization.quantizeAngle(angle, InputCommand.AIM_BITS);
         float snappedAngle = Quantization.dequantizeAngle(direction, InputCommand.AIM_BITS);
         float originX = Quantization.snapPosition(x);
         float originY = Quantization.snapPosition(y);
-        int slot = projectiles.spawn(weapon, damage, owner.clientIndex, originX, originY, snappedAngle, tick, tickRate);
+        int slot = projectiles.spawn(weapon, level, damage, owner.clientIndex, originX, originY, snappedAngle,
+                tick, tickRate);
         if (slot >= 0) {
             // Снаряд ще встигне пролетіти один крок у цьому ж тіці, тож «у точці origin» він був
             // наприкінці попереднього: позиція(t) = origin + напрямок × швидкість × dt × (t − (tick − 1)).
@@ -394,7 +449,7 @@ public final class World {
         float angle = InputCommand.aimToRadians(aimAngle);
         float dirX = (float) Math.cos(angle);
         float dirY = (float) Math.sin(angle);
-        float damage = weapon.damageAt(level, player.might());
+        float damage = weapon.damageAt(level, might(player));
         int rewindTick = rewindTick(viewTick);
         if (rewindTick >= 0) {
             compensatedShots++;
@@ -402,12 +457,13 @@ public final class World {
             events.add(new GameEvent.Hitscan(player.clientIndex, aimAngle, beam));
             return true;
         }
-        float beam = weapon.reach;
-        for (float start = 0; start < weapon.reach; start += HITSCAN_CHUNK) {
-            float length = Math.min(HITSCAN_CHUNK, weapon.reach - start);
+        float reach = map.raycast(player.posX, player.posY, dirX, dirY, weapon.reach);
+        float beam = reach;
+        for (float start = 0; start < reach; start += HITSCAN_CHUNK) {
+            float length = Math.min(HITSCAN_CHUNK, reach - start);
             float x0 = player.posX + dirX * start;
             float y0 = player.posY + dirY * start;
-            int victim = firstEnemyOnSegment(x0, y0, dirX, dirY, length, HITSCAN_RADIUS);
+            int victim = firstEnemyOnSegment(x0, y0, dirX, dirY, length, HITSCAN_RADIUS, -1);
             if (victim >= 0) {
                 float along = (enemies.posX[victim] - x0) * dirX + (enemies.posY[victim] - y0) * dirY;
                 beam = start + Math.max(0f, along - enemies.type(victim).radius);
@@ -444,6 +500,7 @@ public final class World {
                                   int rewindTick) {
         int best = -1;
         float bestAlong = Float.MAX_VALUE;
+        float reach = map.raycast(player.posX, player.posY, dirX, dirY, weapon.reach);
         for (int j = 0; j < history.count(rewindTick); j++) {
             int generation = history.generation(rewindTick, j);
             if (generation == PositionHistory.EMPTY || !enemies.alive[j] || enemies.generation(j) != generation) {
@@ -451,7 +508,7 @@ public final class World {
             }
             float cx = history.posX(rewindTick, j) - player.posX;
             float cy = history.posY(rewindTick, j) - player.posY;
-            float along = Math.max(0f, Math.min(weapon.reach, cx * dirX + cy * dirY));
+            float along = Math.max(0f, Math.min(reach, cx * dirX + cy * dirY));
             float ex = cx - dirX * along;
             float ey = cy - dirY * along;
             float hitDistance = HITSCAN_RADIUS + enemies.type(j).radius;
@@ -461,21 +518,94 @@ public final class World {
             }
         }
         if (best < 0) {
-            return weapon.reach;
+            return reach;
         }
         float beam = Math.max(0f, bestAlong - enemies.type(best).radius);
         damageEnemy(best, damage, weapon.critChance, player);
         return beam;
     }
 
+    /**
+     * Змах мечем: шкода всім ворогам у дузі перед гравцем і відкидання від нього.
+     *
+     * <p>Як і лазер, меч б'є миттєво, тому з увімкненою lag compensation дугу перевіряємо по
+     * позиціях, які бачив гравець. Відкидаємо ж від місця, де ворог є зараз.
+     */
+    private boolean swing(PlayerEntity player, Weapon weapon, int level, int aimAngle, int viewTick) {
+        float damage = weapon.damageAt(level, might(player));
+        float aim = InputCommand.aimToRadians(aimAngle);
+        int rewindTick = rewindTick(viewTick);
+        if (rewindTick >= 0) {
+            compensatedShots++;
+            for (int j = 0; j < history.count(rewindTick); j++) {
+                int generation = history.generation(rewindTick, j);
+                if (generation != PositionHistory.EMPTY && enemies.alive[j] && enemies.generation(j) == generation
+                        && insideArc(player, aim, weapon.reach, history.posX(rewindTick, j),
+                                history.posY(rewindTick, j), enemies.type(j).radius)
+                        && !behindWall(player, j)) {
+                    strike(player, weapon, damage, j);
+                }
+            }
+        } else {
+            int n = enemyGrid.query(player.posX, player.posY, weapon.reach + EnemyArchetype.MAX_RADIUS, nearby);
+            for (int k = 0; k < n; k++) {
+                int j = nearby[k];
+                if (enemies.alive[j] && insideArc(player, aim, weapon.reach, enemies.posX[j], enemies.posY[j],
+                        enemies.type(j).radius) && !behindWall(player, j)) {
+                    strike(player, weapon, damage, j);
+                }
+            }
+        }
+        events.add(new GameEvent.MeleeSwing(player.clientIndex, aimAngle));
+        return true;
+    }
+
+    /** Чи зачіпає дуга коло ворога. Досить, щоб вона торкнулася краю, а не центру. */
+    private static boolean insideArc(PlayerEntity player, float aim, float reach, float x, float y, float radius) {
+        float dx = x - player.posX;
+        float dy = y - player.posY;
+        float distance = (float) Math.sqrt(dx * dx + dy * dy);
+        if (distance > reach + radius) {
+            return false;
+        }
+        if (distance <= radius) {
+            return true; // ворог стоїть просто на гравцеві: напрямок тут уже нічого не означає
+        }
+        double off = Math.abs(Math.IEEEremainder(Math.atan2(dy, dx) - aim, 2 * Math.PI));
+        return off <= Weapon.MELEE_HALF_ARC + Math.asin(radius / distance);
+    }
+
+    /** Меч не б'є крізь стіну. */
+    private boolean behindWall(PlayerEntity player, int enemy) {
+        float dx = enemies.posX[enemy] - player.posX;
+        float dy = enemies.posY[enemy] - player.posY;
+        float distance = (float) Math.sqrt(dx * dx + dy * dy);
+        return distance > 1e-3f
+                && map.raycast(player.posX, player.posY, dx / distance, dy / distance, distance) < distance;
+    }
+
+    private void strike(PlayerEntity player, Weapon weapon, float damage, int enemy) {
+        float dx = enemies.posX[enemy] - player.posX;
+        float dy = enemies.posY[enemy] - player.posY;
+        float distance = (float) Math.sqrt(dx * dx + dy * dy);
+        if (distance > 1e-3f) {
+            float push = Weapon.MELEE_KNOCKBACK
+                    * Math.min(1f, EnemyArchetype.GRUNT.radius / enemies.type(enemy).radius);
+            // Присвоюємо, а не додаємо: два лицарі разом не повинні викидати ворога за екран.
+            enemies.knockX[enemy] = dx / distance * push;
+            enemies.knockY[enemy] = dy / distance * push;
+        }
+        damageEnemy(enemy, damage, weapon.critChance, player);
+    }
+
     /** Кільце снарядів навколо гравця. Кільце щоразу трохи повертається, щоб не бити в ті самі «щілини». */
     private boolean fireNova(PlayerEntity player, Weapon weapon, int level) {
         int count = weapon.novaCount(level);
         float base = tick * 0.37f;
-        float damage = weapon.damageAt(level, player.might());
+        float damage = weapon.damageAt(level, might(player));
         for (int k = 0; k < count; k++) {
             float angle = base + (float) (2 * Math.PI * k / count);
-            spawnProjectile(weapon, damage, player, player.posX, player.posY, angle);
+            spawnProjectile(weapon, level, damage, player, player.posX, player.posY, angle);
         }
         return true;
     }
@@ -483,7 +613,7 @@ public final class World {
     /** Аура б'є всіх ворогів у радіусі. Снарядів немає — лише шкода й події HIT. */
     private boolean pulseAura(PlayerEntity player, Weapon weapon, int level) {
         float radius = weapon.auraRadius(level);
-        float damage = weapon.damageAt(level, player.might());
+        float damage = weapon.damageAt(level, might(player));
         int n = enemyGrid.query(player.posX, player.posY, radius + EnemyArchetype.MAX_RADIUS, nearby);
         for (int k = 0; k < n; k++) {
             int j = nearby[k];
@@ -498,6 +628,10 @@ public final class World {
             }
         }
         return true;
+    }
+
+    private float might(PlayerEntity player) {
+        return player.might() * (tick < furyUntilTick ? FURY_DAMAGE : 1f);
     }
 
     private void damageEnemy(int enemy, float baseDamage, float critChance, PlayerEntity owner) {
@@ -530,7 +664,7 @@ public final class World {
 
     /**
      * Найпростіший AI для натовпу (GAME_SERVER.md §6): кожен ворог іде до найближчого живого
-     * гравця і відштовхується від сусідів, з якими перекривається. Без розштовхування вороги
+     * гравця (якщо між ними стіна — в обхід, див. {@link FlowField}) і відштовхується від сусідів, з якими перекривається. Без розштовхування вороги
      * за кілька секунд злиплися б в одну точку.
      */
     private void moveEnemies() {
@@ -551,6 +685,13 @@ public final class World {
                 float distance = (float) Math.sqrt(dx * dx + dy * dy);
                 // Вже впритул — далі не пхаємось, інакше ворог тремтів би на місці.
                 if (distance > type.radius + PlayerEntity.RADIUS * 0.5f) {
+                    if (flow != null && (distance > DIRECT_CHASE_DISTANCE
+                            || !map.clearPath(x, y, target.posX, target.posY, type.radius))
+                            && flow.target(x, y, point)) {
+                        dx = point[0] - x;
+                        dy = point[1] - y;
+                        distance = Math.max(1e-3f, (float) Math.sqrt(dx * dx + dy * dy));
+                    }
                     vx = dx / distance * type.speed;
                     vy = dy / distance * type.speed;
                 }
@@ -602,8 +743,12 @@ public final class World {
 
             enemies.velX[i] = vx;
             enemies.velY[i] = vy;
-            enemies.posX[i] = clampToArena(x + vx * dt);
-            enemies.posY[i] = clampToArena(y + vy * dt);
+            // І розштовхування, і удар меча можуть штовхати просто в стіну — туди не пускає карта.
+            map.move(x, y, x + vx * dt + enemies.knockX[i], y + vy * dt + enemies.knockY[i], type.radius, point);
+            enemies.posX[i] = point[0];
+            enemies.posY[i] = point[1];
+            enemies.knockX[i] = 0;
+            enemies.knockY[i] = 0;
             if (speed2 > 1e-4f) {
                 enemies.heading[i] = (float) Math.atan2(vy, vx);
             }
@@ -644,15 +789,22 @@ public final class World {
             float dirX = projectiles.dirX[i];
             float dirY = projectiles.dirY[i];
 
-            int victim = firstEnemyOnSegment(x0, y0, dirX, dirY, stepLength, weapon.projectileRadius);
+            float free = map.raycast(x0, y0, dirX, dirY, stepLength);
+            int victim = firstEnemyOnSegment(x0, y0, dirX, dirY, free, weapon.projectileRadius, i);
             if (victim >= 0) {
                 damageEnemy(victim, projectiles.damage[i], weapon.critChance, players[projectiles.owner[i]]);
-                removeProjectile(i, GameEvent.ProjectileDespawned.HIT);
+                if (!projectiles.hit(i, victim)) {
+                    removeProjectile(i, GameEvent.ProjectileDespawned.HIT);
+                    continue;
+                }
+            }
+            if (free < stepLength) {
+                removeProjectile(i, GameEvent.ProjectileDespawned.WALL);
                 continue;
             }
             float x1 = x0 + dirX * stepLength;
             float y1 = y0 + dirY * stepLength;
-            if (Math.abs(x1) > arenaHalfSize || Math.abs(y1) > arenaHalfSize) {
+            if (Math.abs(x1) > map.halfSize || Math.abs(y1) > map.halfSize) {
                 removeProjectile(i, GameEvent.ProjectileDespawned.OUT_OF_ARENA);
                 continue;
             }
@@ -667,8 +819,11 @@ public final class World {
      * <p>Перевіряємо саме відрізок, а не лише кінцеву точку: за тік куля пролітає 0,6 м, а
      * найменший ворог має діаметр 0,5 м. Якщо дивитися тільки на точки, кулі час від часу
      * «перестрибували» б ворогів наскрізь (tunneling).
+     *
+     * @param projectile чий це політ: ворогів, яких цей снаряд уже зачепив, пропускаємо; −1 — промінь
      */
-    private int firstEnemyOnSegment(float x0, float y0, float dirX, float dirY, float length, float radius) {
+    private int firstEnemyOnSegment(float x0, float y0, float dirX, float dirY, float length, float radius,
+                                    int projectile) {
         float midX = x0 + dirX * length * 0.5f;
         float midY = y0 + dirY * length * 0.5f;
         int n = enemyGrid.query(midX, midY, length * 0.5f + radius + EnemyArchetype.MAX_RADIUS, nearby);
@@ -678,6 +833,9 @@ public final class World {
             int j = nearby[k];
             if (!enemies.alive[j]) {
                 continue; // уже вбитий іншою кулею в цьому ж тіку
+            }
+            if (projectile >= 0 && projectiles.alreadyHit(projectile, j)) {
+                continue;
             }
             float cx = enemies.posX[j] - x0;
             float cy = enemies.posY[j] - y0;
@@ -787,6 +945,65 @@ public final class World {
         }
     }
 
+    // ------------------------------------------------------------------------------------
+    // Сундуки
+    // ------------------------------------------------------------------------------------
+
+    private void openChests() {
+        int openTicks = seconds(Chests.OPEN_SECONDS);
+        for (int left = chests.mask(); left != 0; left &= left - 1) {
+            int spot = Integer.numberOfTrailingZeros(left);
+            PlayerEntity opener = chests.update(spot, players, openTicks);
+            if (opener != null) {
+                loot(spot, opener);
+            }
+        }
+    }
+
+    /** Золото є завжди, а бонус — один з трьох і дістається всій живій команді. */
+    private void loot(int spot, PlayerEntity opener) {
+        int wave = Math.max(1, waves.wave());
+        int gold = CHEST_GOLD_BASE + CHEST_GOLD_PER_WAVE * wave;
+        chestGold += gold;
+        ChestBonus bonus = ChestBonus.values()[random.nextInt(ChestBonus.values().length)];
+        if (bonus == ChestBonus.HEAL && everyoneHealthy()) {
+            bonus = ChestBonus.EXPERIENCE; // лікувати нікого — не марнуймо сундук
+        }
+        listener.onChestOpened(new ChestOpened(spot, opener.clientIndex, gold, bonus));
+        if (bonus == ChestBonus.FURY) {
+            furyUntilTick = tick + seconds(FURY_SECONDS);
+            return;
+        }
+        for (PlayerEntity player : players) {
+            if (player == null || !player.isAlive()) {
+                continue;
+            }
+            if (bonus == ChestBonus.HEAL) {
+                player.hp = Math.min(player.maxHp(), player.hp + Math.round(player.maxHp() * CHEST_HEAL_FRACTION));
+            } else {
+                gainExperience(player, 8 + 4 * wave);
+            }
+        }
+    }
+
+    private boolean everyoneHealthy() {
+        for (PlayerEntity player : players) {
+            if (player != null && player.isAlive() && player.hp < player.maxHp()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Які сундуки зараз стоять: біт i — i-те місце на карті. */
+    public int chestMask() {
+        return chests.mask();
+    }
+
+    public int chestGold() {
+        return chestGold;
+    }
+
     /**
      * Три різні апгрейди з тих, що ще не на максимумі. Якщо таких менше трьох, решту місць
      * займає лікування — гравцеві завжди є з чого обрати.
@@ -794,7 +1011,7 @@ public final class World {
     private void makeOffer(PlayerEntity player) {
         List<Upgrade> candidates = new ArrayList<>();
         for (Upgrade upgrade : Upgrade.values()) {
-            if (upgrade != Upgrade.HEAL && player.upgradeLevel(upgrade) < upgrade.maxLevel) {
+            if (upgrade != Upgrade.HEAL && player.canTake(upgrade)) {
                 candidates.add(upgrade);
             }
         }
@@ -857,22 +1074,40 @@ public final class World {
             }
             // Спавнимо за межею екрана навколо випадкового гравця: вороги мають «приходити»,
             // а не з'являтися просто перед носом.
-            double angle = random.nextDouble() * 2 * Math.PI;
-            double distance = SPAWN_DISTANCE_MIN + random.nextDouble() * (SPAWN_DISTANCE_MAX - SPAWN_DISTANCE_MIN);
-            float x = (float) (anchor.posX + Math.cos(angle) * distance);
-            float y = (float) (anchor.posY + Math.sin(angle) * distance);
+            if (!findSpawnPoint(anchor)) {
+                return; // навколо самі стіни — спробуємо наступного тіку, гравець уже посунеться
+            }
+            float x = point[0];
+            float y = point[1];
             EnemyArchetype type = waves.pickArchetype(random);
             for (int k = 0; k < WaveDirector.packSize(type); k++) {
                 float jitterX = k == 0 ? 0 : (float) (random.nextDouble() - 0.5);
                 float jitterY = k == 0 ? 0 : (float) (random.nextDouble() - 0.5);
-                if (enemies.spawn(type, clampToArena(x + jitterX), clampToArena(y + jitterY), tick,
-                        waves.hpMultiplier()) < 0) {
+                // move, а не просто сума: зграю біля стіни не можна розкидати по той бік.
+                map.move(x, y, x + jitterX, y + jitterY, type.radius, point);
+                if (enemies.spawn(type, point[0], point[1], tick, waves.hpMultiplier()) < 0) {
                     return; // сховище заповнене
                 }
                 totalSpawned++;
                 spawnedNow++;
             }
         }
+    }
+
+    /** Вільне місце для будь-якого ворога; результат — у {@link #point}. З нього точно можна дійти: карта зв'язна. */
+    private boolean findSpawnPoint(PlayerEntity anchor) {
+        for (int attempt = 0; attempt < SPAWN_ATTEMPTS; attempt++) {
+            double angle = random.nextDouble() * 2 * Math.PI;
+            double distance = SPAWN_DISTANCE_MIN + random.nextDouble() * (SPAWN_DISTANCE_MAX - SPAWN_DISTANCE_MIN);
+            float x = (float) (anchor.posX + Math.cos(angle) * distance);
+            float y = (float) (anchor.posY + Math.sin(angle) * distance);
+            if (!map.hasWalls() || map.fits(clampToArena(x), clampToArena(y), EnemyArchetype.MAX_RADIUS)) {
+                point[0] = map.hasWalls() ? clampToArena(x) : x;
+                point[1] = map.hasWalls() ? clampToArena(y) : y;
+                return true;
+            }
+        }
+        return false;
     }
 
     private PlayerEntity randomPlayer(boolean aliveOnly) {
@@ -989,6 +1224,6 @@ public final class World {
     }
 
     private float clampToArena(float value) {
-        return Math.max(-arenaHalfSize, Math.min(arenaHalfSize, value));
+        return Math.max(-map.halfSize, Math.min(map.halfSize, value));
     }
 }

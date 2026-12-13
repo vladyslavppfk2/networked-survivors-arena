@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import ua.diploma.survivors.backend.common.CurrentUser;
 import ua.diploma.survivors.backend.lobby.LobbyService.LobbyView;
+import ua.diploma.survivors.protocol.Hero;
 
 @RestController
 @RequestMapping("/api/v1/lobbies")
@@ -26,6 +27,9 @@ class LobbyController {
     }
 
     record ReadyRequest(@NotNull Boolean ready) {
+    }
+
+    record HeroRequest(@NotNull Hero hero) {
     }
 
     @PostMapping
@@ -54,6 +58,13 @@ class LobbyController {
     LobbyView ready(@PathVariable String code, @Valid @RequestBody ReadyRequest request,
                     @AuthenticationPrincipal Jwt jwt) {
         return lobbies.setReady(code, CurrentUser.id(jwt), request.ready());
+    }
+
+    /** Однакові герої в одному лобі дозволені. */
+    @PostMapping("/{code}/hero")
+    LobbyView hero(@PathVariable String code, @Valid @RequestBody HeroRequest request,
+                   @AuthenticationPrincipal Jwt jwt) {
+        return lobbies.setHero(code, CurrentUser.id(jwt), request.hero());
     }
 
     /** 202: матч створено, а свій квиток кожен учасник забирає з {@code GET /lobbies/{code}}. */

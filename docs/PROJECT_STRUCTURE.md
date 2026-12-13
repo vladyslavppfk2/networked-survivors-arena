@@ -24,6 +24,7 @@
 ├── src/test/java/      тести — у тих самих пакетах, що й код
 ├── config/server.yaml  конфіг ігрового сервера для локального запуску
 ├── shared-protocol/    те, що мусить бути однаковим у Java і C#: версія протоколу, еталонні вектори
+├── art/                спрайти для клієнта (0x72, CC0) — див. ART.md
 ├── experiments/        сценарії експериментів (scenarios/) і сирі результати (results/, у git не йдуть)
 ├── docs/               уся документація
 ├── build.gradle.kts    єдиний файл збірки: залежності і команди запуску
@@ -37,7 +38,7 @@
 
 **Хто від кого залежить:** `protocol` — ні від кого; `game` і `backend` — лише від `protocol`, одне про одного не знають; `game/sim` не знає про мережу. Це перевіряє `ArchitectureTest`.
 
-Unity-клієнт з'явиться в `unity-client/` (правила `.gitignore` для нього вже є).
+Unity-клієнт — в окремому репозиторії [networked-survivors-client](https://github.com/vladyslavppfk2/networked-survivors-client).
 
 ## 2. `protocol` — протокол
 
@@ -95,6 +96,7 @@ Unity-клієнт з'явиться в `unity-client/` (правила `.gitign
 | `match/MatchReporter`, `HttpMatchReporter` | звіт про результат у backend: черга на диску, повтори |
 | `match/MatchMetrics`, `MetricsSink` | метрики матчу в CSV (`metrics/`) |
 | `net/AdminHttpServer` | `/health` для Docker і моніторингу |
+| `sim/GameMap`, `FlowField`, `Chests` | стіни і зіткнення з ними; обхід стін ворогами; сундуки. Самі карти — у `src/main/resources/maps/` |
 | `sim/MovementVectors` | генерує еталонні траєкторії руху для перевірки C#-клієнта |
 
 Ресурси: `src/main/resources/server-defaults.yaml` — усі параметри з коментарями. Приклад конфігу для запуску — `config/server.yaml`.
@@ -133,6 +135,7 @@ Unity-клієнт з'явиться в `unity-client/` (правила `.gitign
 | `protocol/message/MessagesTest`, `BitPackingTest`, `TransportTest` | формати повідомлень, біт-пакування, ack/reliable |
 | `game/sim/WorldTest` | правила гри, детермінізм, lag compensation, події снарядів |
 | `game/replication/ClientReplicatorTest` | бюджет, синхронізація попри втрати, пріоритети, зона інтересу |
+| `game/sim/GameMapTest` | читання і перевірка карти, зіткнення, промені |
 | `game/sim/MovementVectorsTest` | еталонні вектори руху актуальні |
 | `backend/LobbyAndMatchApiTest`, `AuthApiTest` | REST API зі справжнім PostgreSQL: від реєстрації до історії матчів, негативні кейси безпеки |
 | `ArchitectureTest` | межі між частинами коду |
@@ -149,5 +152,6 @@ Unity-клієнт з'явиться в `unity-client/` (правила `.gitign
 | [GAME_SERVER.md](GAME_SERVER.md) | внутрішня будова сервера і стан реалізації |
 | [BACKEND_API.md](BACKEND_API.md), [DATABASE.md](DATABASE.md) | REST API і схема БД |
 | [UNITY_CLIENT.md](UNITY_CLIENT.md) | архітектура клієнта |
+| [ART.md](ART.md) | графіка: який спрайт для чого, масштаб, ліцензія |
 | [EXPERIMENTS.md](EXPERIMENTS.md), [PERFORMANCE.md](PERFORMANCE.md) | методика експериментів, перемикачі, метрики |
 | [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) | фази розробки і критерії готовності |

@@ -25,6 +25,7 @@ import ua.diploma.survivors.protocol.message.GameplayMessages.WaveStarted;
 import ua.diploma.survivors.protocol.message.HandshakeMessages.ChallengeResponse;
 import ua.diploma.survivors.protocol.message.HandshakeMessages.ConnectAccept;
 import ua.diploma.survivors.protocol.message.HandshakeMessages.ConnectRequest;
+import ua.diploma.survivors.protocol.Hero;
 import ua.diploma.survivors.protocol.message.LifecycleMessages.PlayerJoined;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.EnemyState;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.PickupState;
@@ -77,6 +78,7 @@ class MessagesTest {
                         // Довжину беремо кратною кроку кодування (5 см), щоб порівнювати точно.
                         new GameEvent.Hitscan(1, 2048, 240 * GameEvent.HITSCAN_LENGTH_STEP),
                         // Точка старту снаряда — на сітці 1/64 м, як її ставить сервер.
+                        new GameEvent.MeleeSwing(3, 4095),
                         new GameEvent.ProjectileSpawned(513, 63, 1, 12.5f, -3.015625f, 4095, 123_456, 3),
                         new GameEvent.ProjectileDespawned(513, GameEvent.ProjectileDespawned.OUT_OF_ARENA)));
 
@@ -196,7 +198,7 @@ class MessagesTest {
         byte[] cookie = new byte[HandshakeMessages.COOKIE_SIZE];
         Arrays.fill(cookie, (byte) 7);
         new ChallengeResponse(cookie, new byte[]{1, 2, 3}).write(buf);
-        ConnectAccept accept = new ConnectAccept(-5, 2, 3, 30, 2, 12345, 0b101, 50f);
+        ConnectAccept accept = new ConnectAccept(-5, 2, 3, 30, 2, 12345, 0b101, 50f, 0xDEADBEEF, "dungeon");
         accept.write(buf);
         buf.flip();
 
@@ -216,7 +218,7 @@ class MessagesTest {
     @Test
     void reliablePacketRoundTrip() {
         List<ReliableMessage> messages = List.of(
-                new ReliableMessage(65535, ReliableMessageType.PLAYER_JOINED, new PlayerJoined(2, "Олена").encode()),
+                new ReliableMessage(65535, ReliableMessageType.PLAYER_JOINED, new PlayerJoined(2, Hero.DWARF, 5.6f, "Олена").encode()),
                 new ReliableMessage(0, ReliableMessageType.CLIENT_READY, new byte[0]));
         ByteBuffer buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN);
         ReliableMessage.writePacket(buf, messages);
@@ -225,7 +227,7 @@ class MessagesTest {
         List<ReliableMessage> read = ReliableMessage.readPacket(buf);
         assertThat(read).hasSize(2);
         assertThat(read.get(0).id()).isEqualTo(65535);
-        assertThat(PlayerJoined.decode(read.get(0).data())).isEqualTo(new PlayerJoined(2, "Олена"));
+        assertThat(PlayerJoined.decode(read.get(0).data())).isEqualTo(new PlayerJoined(2, Hero.DWARF, 5.6f, "Олена"));
         assertThat(read.get(1).type()).isEqualTo(ReliableMessageType.CLIENT_READY);
     }
 
@@ -249,5 +251,15 @@ class MessagesTest {
                 List.of(new PlayerResult(0, 0, 0, 0, 0, 1, 0, FinalStatus.DIED))).encode();
         assertThatThrownBy(() -> MatchEnd.decode(Arrays.copyOf(full, full.length - 1)))
                 .isInstanceOf(ProtocolException.class);
+    }
+
+    @Test
+    void chestMessagesRoundTrip() {
+        GameplayMessages.Chests chests = new GameplayMessages.Chests(0x8000_0021);
+        assertThat(GameplayMessages.Chests.decode(chests.encode())).isEqualTo(chests);
+
+        GameplayMessages.ChestOpened opened =
+                new GameplayMessages.ChestOpened(27, 3, 70, GameplayMessages.ChestBonus.FURY);
+        assertThat(GameplayMessages.ChestOpened.decode(opened.encode())).isEqualTo(opened);
     }
 }

@@ -2,6 +2,8 @@ package ua.diploma.survivors.protocol.message;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import ua.diploma.survivors.protocol.Hero;
+import ua.diploma.survivors.protocol.ProtocolException;
 import ua.diploma.survivors.protocol.packet.DisconnectReason;
 
 /**
@@ -28,17 +30,24 @@ public final class LifecycleMessages {
         }
     }
 
-    public record PlayerJoined(int clientIndex, String displayName) {
+    /**
+     * Хто є в матчі. Кожен отримує таке повідомлення і про себе: звідти клієнт знає свого героя
+     * і швидкість. Швидкість передаємо числом, щоб таблиця балансу була лише на сервері, —
+     * інакше, змінивши її тут і забувши в C#, ми зламали б prediction.
+     *
+     * @param moveSpeed швидкість героя без апгрейдів, м/с
+     */
+    public record PlayerJoined(int clientIndex, Hero hero, float moveSpeed, String displayName) {
         public byte[] encode() {
-            ByteBuffer buf = buffer(2 + 255);
-            buf.put((byte) clientIndex);
+            ByteBuffer buf = buffer(7 + 255);
+            buf.put((byte) clientIndex).put((byte) hero.id()).putFloat(moveSpeed);
             Payloads.putShortString(buf, displayName);
             return trimmed(buf);
         }
 
         public static PlayerJoined decode(byte[] data) {
             ByteBuffer buf = wrap(data);
-            return new PlayerJoined(Payloads.u8(buf), Payloads.shortString(buf));
+            return new PlayerJoined(Payloads.u8(buf), readHero(buf), Payloads.f32(buf), Payloads.shortString(buf));
         }
     }
 
@@ -50,6 +59,14 @@ public final class LifecycleMessages {
         public static PlayerLeft decode(byte[] data) {
             ByteBuffer buf = wrap(data);
             return new PlayerLeft(Payloads.u8(buf), DisconnectReason.fromCode(Payloads.u8(buf)));
+        }
+    }
+
+    private static Hero readHero(ByteBuffer buf) {
+        try {
+            return Hero.byId(Payloads.u8(buf));
+        } catch (IllegalArgumentException e) {
+            throw new ProtocolException(e.getMessage());
         }
     }
 

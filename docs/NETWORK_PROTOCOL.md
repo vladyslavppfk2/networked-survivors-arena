@@ -19,7 +19,7 @@
 | Offset | Розмір | Поле | Опис |
 |---|---|---|---|
 | 0 | 2 | `protocolId` | `0x5341` («SA») |
-| 2 | 1 | `version` | версія протоколу, наразі `1` |
+| 2 | 1 | `version` | версія протоколу, наразі `3` |
 | 3 | 1 | `type` | тип пакета (§3) |
 | 4 | 4 | `crc32` | контрольна сума (див. §1) |
 | 8 | 4 | `sessionKey` | випадковий ключ сесії з `CONNECT_ACCEPT`; `0` до встановлення з'єднання |
@@ -76,6 +76,7 @@ stateDiagram-v2
 | `matchId` | UUID (16 Б) |
 | `userId` | UUID (16 Б) |
 | `displayName` | u8 len + UTF-8 (≤ 32 Б) |
+| `hero` | u8: `0 KNIGHT, 1 ARCHER, 2 MAGE, 3 DWARF` — обраний у лобі, під підписом |
 | `rosterCount` | u8, далі `rosterCount × UUID` |
 | `issuedAt`, `expiresAt` | i64 epoch ms |
 | `nonce` | 16 Б |
@@ -95,6 +96,8 @@ stateDiagram-v2
 | `serverTick` | u32 | для початкової синхронізації годинника |
 | `replicationFlags` | u16 | біти: quantization, delta, interest, projectileEvents, lagComp, priority — клієнт обирає декодер |
 | `arenaHalfSize` | f32 | межі для деквантування |
+| `mapHash` | i32 | CRC32 рядків карти, кожен із `\n` (0 — без карти) |
+| `mapName` | shortString | файл карти; порожня — арена без перешкод |
 
 **`CONNECT_DENY`** / **`DISCONNECT`**: `reason u8` (`1` invalid token, `2` expired, `3` match full, `4` not in roster, `5` version mismatch, `6` timeout, `7` kicked, `8` server shutdown, `9` match ended).
 
@@ -245,11 +248,13 @@ RELIABLE payload:
 | Код | Повідомлення | Напрям | Вміст |
 |---|---|---|---|
 | `0x01` | `MATCH_STATE` | S→C | `phase` (lobby/countdown/running/ended), `phaseStartTick` |
-| `0x02` | `PLAYER_JOINED` / `0x03` `PLAYER_LEFT` | S→C | `clientIndex`, `displayName` |
+| `0x02` | `PLAYER_JOINED` / `0x03` `PLAYER_LEFT` | S→C | `PLAYER_JOINED`: `clientIndex u8, hero u8, moveSpeed f32, displayName` — про кожного гравця, зокрема й про самого отримувача; одразу за ним ідуть `UPGRADE_APPLIED` з уже взятими рівнями. `PLAYER_LEFT`: `clientIndex, reason` |
 | `0x04` | `WAVE_STARTED` | S→C | `waveNumber`, `startTick` |
 | `0x05` | `LEVEL_UP_OFFER` | S→C | `offerId`, 3 × `upgradeId u16` |
 | `0x06` | `UPGRADE_APPLIED` | S→C | `clientIndex`, `upgradeId`, `newLevel` |
 | `0x07` | `MATCH_END` | S→C | результат, тривалість, статистика по гравцях |
+| `0x08` | `CHESTS` | S→C | `mask i32`: біт `i` — на місці `i` стоїть сундук |
+| `0x09` | `CHEST_OPENED` | S→C | `spot u8, clientIndex u8, gold u16, bonus u8` (0 лікування, 1 досвід, 2 лють) |
 | `0x81` | `UPGRADE_CHOICE` | C→S | `offerId`, `choiceIndex` |
 | `0x82` | `CLIENT_READY` | C→S | — (сцену завантажено) |
 
@@ -274,7 +279,7 @@ RELIABLE payload:
 ```json
 {
   "name": "input_two_commands",
-  "protocolVersion": 1,
+  "protocolVersion": 2,
   "hex": "4153 01 20 ...",
   "decoded": {
     "type": "INPUT",
@@ -329,7 +334,7 @@ RELIABLE payload:
 | `UPGRADE_CHOICE` | `offerId u16, choiceIndex u8` (0..2); застарілий `offerId` сервер ігнорує |
 | `MATCH_END` | `outcome u8` (0 victory, 1 defeat, 2 aborted), `wavesReached u16, durationMillis u64, totalEnemiesKilled u32, totalEnemiesSpawned u32, playerCount u8`, далі на гравця: `clientIndex u8, kills u32, damageDealt u64, damageReceived u64, experienceGained u32, level u8, survivalTimeMillis u64, finalStatus u8` (0 survived, 1 died, 2 disconnected, 3 unknown) |
 
-- **Ідентифікатори апгрейдів:** зброя `1 BOLT, 2 LASER, 3 NOVA, 4 AURA`; пасивні `16 MAX_HP, 17 MOVE_SPEED, 18 MIGHT, 19 HASTE, 20 MAGNET` (до 5 рівнів); `32 HEAL` (+30 HP, без обмежень — ним заповнюється пропозиція, коли все інше на максимумі).
+- **Ідентифікатори апгрейдів:** зброя `1 BOLT, 2 LASER, 3 NOVA, 4 AURA, 5 SWORD, 6 AXE`; пасивні `16 MAX_HP, 17 MOVE_SPEED, 18 MIGHT, 19 HASTE, 20 MAGNET` (до 5 рівнів); `32 HEAL` (+30 HP, без обмежень — ним заповнюється пропозиція, коли все інше на максимумі).
 - **Порядок повідомлень при підключенні/перепідключенні:** `MATCH_STATE` → `WAVE_STARTED` поточної хвилі (якщо бій уже йде) → відкрита `LEVEL_UP_OFFER` гравця (якщо є) → `MATCH_END` (якщо матч уже скінчився).
 
 ## Уточнення після реалізації Phase 6
@@ -351,3 +356,16 @@ RELIABLE payload:
   - `1 PROJECTILE_SPAWN`: `slot 16, generation 6, archetype 4, originX 16, originY 16` (квантовані), `direction 12, spawnTick 32, ownerIndex 2`. Позиція в тік `t`: `origin + (cos, sin)(direction) × швидкість архетипу × dt × (t − spawnTick)`. Сервер прив'язує старт снаряда до сітки 1/64 м і напрямок до 4096 кроків, тож формула клієнта дає ту саму траєкторію.
   - `2 PROJECTILE_DESPAWN`: `slot 16, reason 2` (0 влучив, 1 згас, 2 вилетів за арену).
 - **Lag compensation:** тік огляду команди = `newestViewTick − viewTickOffset`. Клієнт, повторюючи непідтверджені команди в новому INPUT, перераховує їхні `viewTickOffset` відносно нового `newestViewTick`.
+
+### Версія 2: герої
+
+- У квитку з'явився байт `hero`, у `PLAYER_JOINED` — `hero` і `moveSpeed`. Швидкість надсилаємо числом, щоб клієнт не тримав копії таблиці балансу: від неї залежить prediction.
+- Нова подія `9 MELEE_SWING` (`ownerIndex 2, aim 12`) — змах мечем. Кого зачепило, видно з подій `HIT`.
+- Новий снаряд `2 AXE` (13 м/с, 9 м) пробиває кількох ворогів: для нього може прийти кілька `HIT` і лише потім `PROJECTILE_DESPAWN`.
+
+### Версія 3: карта і сундуки
+
+- `CONNECT_ACCEPT` несе назву карти та її хеш. Самих стін у протоколі немає: файл карти є в обох сторін. Якщо хеш не збігся, клієнт від'єднується з поясненням, бо інакше грав би з невидимими стінами.
+- Номер місця сундука — порядок літер `C` у файлі карти: рядки згори вниз, у рядку зліва направо.
+- `CHESTS` приходить під час підключення і щоразу, коли набір сундуків змінився.
+- `PROJECTILE_DESPAWN.reason = 3` — снаряд влучив у стіну.

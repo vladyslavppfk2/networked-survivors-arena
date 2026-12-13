@@ -26,6 +26,7 @@ public sealed interface GameEvent {
     int TYPE_ENEMY_KILLED = 6;
     int TYPE_PLAYER_DIED = 7;
     int TYPE_HITSCAN = 8;
+    int TYPE_MELEE_SWING = 9;
 
     /** Довжина променя hitscan кодується з кроком 5 см у 10 бітах — до 51 м. */
     float HITSCAN_LENGTH_STEP = 0.05f;
@@ -53,11 +54,12 @@ public sealed interface GameEvent {
                              int direction, int spawnTick, int ownerIndex) implements GameEvent {
     }
 
-    /** Снаряд зник: {@code reason} 0 — влучив, 1 — згас (дальність), 2 — вилетів за арену. */
+    /** Снаряд зник: {@code reason} 0 — влучив, 1 — згас (дальність), 2 — вилетів за арену, 3 — стіна. */
     record ProjectileDespawned(int slot, int reason) implements GameEvent {
         public static final int HIT = 0;
         public static final int EXPIRED = 1;
         public static final int OUT_OF_ARENA = 2;
+        public static final int WALL = 3;
     }
 
     /** Ворог у слоті {@code enemySlot} загинув від гравця {@code killerIndex}. */
@@ -80,6 +82,13 @@ public sealed interface GameEvent {
      * звідки і куди намалювати промінь. Початок — позиція стрільця в цьому ж снапшоті.
      */
     record Hitscan(int ownerIndex, int aimAngle, float length) implements GameEvent {
+    }
+
+    /**
+     * Змах зброєю ближнього бою. Кого зачепило, видно з подій HIT; ця потрібна, щоб намалювати
+     * сам змах, навіть якщо він прийшовся в порожнечу.
+     */
+    record MeleeSwing(int ownerIndex, int aimAngle) implements GameEvent {
     }
 
     default void write(BitWriter w) {
@@ -130,6 +139,11 @@ public sealed interface GameEvent {
                 w.writeUnsigned(shot.aimAngle(), InputCommand.AIM_BITS);
                 w.writeUnsigned(Math.min(1023, Math.round(shot.length() / HITSCAN_LENGTH_STEP)), 10);
             }
+            case MeleeSwing swing -> {
+                w.writeUnsigned(TYPE_MELEE_SWING, TYPE_BITS);
+                w.writeUnsigned(swing.ownerIndex(), 2);
+                w.writeUnsigned(swing.aimAngle(), InputCommand.AIM_BITS);
+            }
         }
     }
 
@@ -148,6 +162,7 @@ public sealed interface GameEvent {
             case TYPE_PLAYER_DIED -> new PlayerDied(r.readBits(2));
             case TYPE_HITSCAN -> new Hitscan(r.readBits(2), r.readBits(InputCommand.AIM_BITS),
                     r.readBits(10) * HITSCAN_LENGTH_STEP);
+            case TYPE_MELEE_SWING -> new MeleeSwing(r.readBits(2), r.readBits(InputCommand.AIM_BITS));
             // Невідомий тип не можна «перестрибнути» — ми не знаємо його довжини.
             // Тому весь снапшот вважаємо зіпсованим.
             default -> throw new ProtocolException("unknown event type " + type);

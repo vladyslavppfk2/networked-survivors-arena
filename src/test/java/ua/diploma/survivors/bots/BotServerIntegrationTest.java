@@ -15,8 +15,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import ua.diploma.survivors.game.ConfigLoader;
 import ua.diploma.survivors.game.GameServer;
+import ua.diploma.survivors.game.sim.HeroStats;
+import ua.diploma.survivors.protocol.Hero;
 import ua.diploma.survivors.protocol.message.GameplayMessages.MatchEnd;
 import ua.diploma.survivors.protocol.message.GameplayMessages.Outcome;
+import ua.diploma.survivors.protocol.message.GameplayMessages.UpgradeApplied;
 import ua.diploma.survivors.protocol.message.GameplayMessages.WaveStarted;
 import ua.diploma.survivors.protocol.message.LifecycleMessages.MatchPhase;
 import ua.diploma.survivors.protocol.message.LifecycleMessages.MatchState;
@@ -78,8 +81,21 @@ class BotServerIntegrationTest {
     }
 
     @Test
+    void mapWithWallsTellsPlayersWhereChestsAre() throws Exception {
+        startServer(Map.of("SURVIVORS_SIMULATION_MAP", "dungeon"));
+        byte[] token = DevTokens.issueForNewMatch(keys.getPrivate(), 1, "bot").getFirst();
+        try (BotClient bot = new BotClient("bot-1", serverAddress, token, BAD_NETWORK)) {
+            bot.start();
+            awaitTrue("chests are announced", Duration.ofSeconds(10), () ->
+                    bot.reliableReceived().stream().anyMatch(m -> m.type() == ReliableMessageType.CHESTS));
+            awaitTrue("enemies find their way to the bot", Duration.ofSeconds(25), () -> bot.kills() >= 3);
+        }
+    }
+
+    @Test
     void twoBotsPlayTogetherOverLossyNetwork() throws Exception {
-        List<byte[]> tokens = DevTokens.issueForNewMatch(keys.getPrivate(), 2, "bot");
+        List<byte[]> tokens = DevTokens.issueForNewMatch(keys.getPrivate(), 2, "bot",
+                List.of(Hero.ARCHER, Hero.KNIGHT));
         try (BotClient first = new BotClient("bot-1", serverAddress, tokens.get(0), BAD_NETWORK);
              BotClient second = new BotClient("bot-2", serverAddress, tokens.get(1), BAD_NETWORK)) {
             first.start();
@@ -117,6 +133,11 @@ class BotServerIntegrationTest {
             assertThat(messages).anySatisfy(m -> {
                 assertThat(m.type()).isEqualTo(ReliableMessageType.PLAYER_JOINED);
                 assertThat(PlayerJoined.decode(m.data()).clientIndex()).isEqualTo(second.clientIndex());
+                assertThat(PlayerJoined.decode(m.data()).hero()).isEqualTo(Hero.KNIGHT);
+            });
+            assertThat(messages).as("player is told about their own hero too").anySatisfy(m -> {
+                assertThat(m.type()).isEqualTo(ReliableMessageType.PLAYER_JOINED);
+                assertThat(PlayerJoined.decode(m.data()).clientIndex()).isEqualTo(first.clientIndex());
             });
             assertThat(messages).extracting(ReliableMessage::id)
                     .as("delivered exactly once and in order")
@@ -202,6 +223,54 @@ class BotServerIntegrationTest {
             assertThat(snapshot.enemies()).allSatisfy(e ->
                     assertThat(Math.hypot(e.posX() - me.posX(), e.posY() - me.posY())).isLessThan(40.0));
         }
+    }
+
+    /**
+     * Гравець вийшов посеред матчу і повернувся: він той самий герой, і клієнт одразу знає
+     * рівні апгрейдів — без них він рахував би свою швидкість неправильно.
+     */
+    @Test
+    void returningPlayerIsToldHeroAndUpgrades() throws Exception {
+        List<byte[]> tokens = DevTokens.issueForNewMatch(keys.getPrivate(), 2, "bot",
+                List.of(Hero.ARCHER, Hero.KNIGHT));
+        try (BotClient stays = new BotClient("bot-1", serverAddress, tokens.get(0), NetworkConditioner.Settings.NONE)) {
+            stays.start();
+            Map<Integer, Integer> before;
+            try (BotClient leaves = new BotClient("bot-2", serverAddress, tokens.get(1), NetworkConditioner.Settings.NONE)) {
+                leaves.start();
+                awaitTrue("knight got an upgrade", Duration.ofSeconds(60), () -> leaves.upgradesChosen() >= 1
+                        && upgradesOf(leaves).values().stream().mapToInt(Integer::intValue).sum() >= 2);
+                before = upgradesOf(leaves);
+            }
+            awaitTrue("server noticed the exit", Duration.ofSeconds(5), () -> seesPlayers(stays, 1));
+
+            try (BotClient back = new BotClient("bot-2", serverAddress, tokens.get(1), NetworkConditioner.Settings.NONE)) {
+                back.start();
+                awaitTrue("upgrades are restored", Duration.ofSeconds(5), () ->
+                        upgradesOf(back).entrySet().containsAll(before.entrySet()));
+                assertThat(back.reliableReceived()).filteredOn(m -> m.type() == ReliableMessageType.PLAYER_JOINED)
+                        .extracting(m -> PlayerJoined.decode(m.data()))
+                        .anySatisfy(p -> {
+                            assertThat(p.clientIndex()).isEqualTo(back.clientIndex());
+                            assertThat(p.hero()).isEqualTo(Hero.KNIGHT);
+                            assertThat(p.moveSpeed()).isEqualTo(HeroStats.of(Hero.KNIGHT).moveSpeed());
+                        });
+            }
+        }
+    }
+
+    /** Апгрейди гравця так, як їх знає його власний клієнт. */
+    private static Map<Integer, Integer> upgradesOf(BotClient bot) {
+        Map<Integer, Integer> levels = new HashMap<>();
+        for (ReliableMessage m : bot.reliableReceived()) {
+            if (m.type() == ReliableMessageType.UPGRADE_APPLIED) {
+                UpgradeApplied applied = UpgradeApplied.decode(m.data());
+                if (applied.clientIndex() == bot.clientIndex()) {
+                    levels.put(applied.upgradeId(), applied.newLevel());
+                }
+            }
+        }
+        return levels;
     }
 
     /** Цілий матч на 12 секунд із хвилями по 4 секунди: від відліку до прощального DISCONNECT. */

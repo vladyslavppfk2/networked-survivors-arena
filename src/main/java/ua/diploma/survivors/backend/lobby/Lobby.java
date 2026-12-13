@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import ua.diploma.survivors.protocol.Hero;
 
 /**
  * Стан одного лобі. Сам по собі не потокобезпечний — усі звернення йдуть під замком
@@ -14,6 +15,7 @@ final class Lobby {
     static final class Member {
         final UUID userId;
         final String displayName;
+        Hero hero = Hero.DEFAULT;
         boolean ready;
         Instant lastSeen;
 

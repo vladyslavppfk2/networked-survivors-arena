@@ -185,6 +185,7 @@ CREATE TABLE match_participants (
     PRIMARY KEY (match_id, user_id),
     UNIQUE (match_id, slot_index)
 );
+-- V2__match_participant_hero.sql додає сюди: hero varchar(16) NOT NULL DEFAULT 'ARCHER'
 CREATE INDEX match_participants_user_idx ON match_participants (user_id, match_id);
 
 CREATE TABLE match_results (

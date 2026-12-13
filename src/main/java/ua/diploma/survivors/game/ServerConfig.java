@@ -48,11 +48,13 @@ public record ServerConfig(
         }
     }
 
+    /** @param map назва карти зі стінами (ресурс {@code maps/<назва>.txt}) або {@code none} — арена без перешкод */
     public record Simulation(
             int tickRate,
             int snapshotInterval,
             int maxMatches,
             float arenaHalfSize,
+            String map,
             int enemyCapacity,
             int projectileCapacity,
             int pickupCapacity) {
@@ -69,6 +71,10 @@ public record ServerConfig(
             if (arenaHalfSize < 5 || arenaHalfSize > 500) {
                 throw new ConfigException("simulation.arenaHalfSize must be in [5, 500]");
             }
+        }
+
+        public boolean hasMap() {
+            return !map.equalsIgnoreCase("none");
         }
 
         public double snapshotRateHz() {

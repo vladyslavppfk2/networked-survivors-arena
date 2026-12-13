@@ -47,7 +47,7 @@ class GameServerTest {
                     HttpResponse.BodyHandlers.ofString());
 
             assertThat(response.statusCode()).isEqualTo(200);
-            assertThat(response.body()).contains("\"status\":\"UP\"").contains("\"protocolVersion\":1");
+            assertThat(response.body()).contains("\"status\":\"UP\"").contains("\"protocolVersion\":" + ProtocolConstants.PROTOCOL_VERSION);
         }
     }
 

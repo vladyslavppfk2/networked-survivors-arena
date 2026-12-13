@@ -20,10 +20,14 @@ class MovementVectorsTest {
 
     @Test
     void committedVectorsMatchCurrentServerMovement() throws IOException {
-        Path file = Path.of("").resolve(MovementVectors.FILE);
+        assertUpToDate(MovementVectors.FILE, MovementVectors.generate());
+        assertUpToDate(MovementVectors.WALLS_FILE, MovementVectors.generateWalls());
+    }
+
+    private static void assertUpToDate(Path file, String expected) throws IOException {
         assertThat(file).as("run gradlew generateMovementVectors").exists();
 
         String committed = Files.readString(file, StandardCharsets.UTF_8).replace("\r\n", "\n");
-        assertThat(committed).isEqualTo(MovementVectors.generate());
+        assertThat(committed).isEqualTo(expected);
     }
 }

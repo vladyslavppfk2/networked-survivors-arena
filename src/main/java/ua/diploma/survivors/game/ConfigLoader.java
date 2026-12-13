@@ -82,6 +82,7 @@ public final class ConfigLoader {
                         r.integer("simulation.snapshotInterval"),
                         r.integer("simulation.maxMatches"),
                         (float) r.decimal("simulation.arenaHalfSize"),
+                        r.str("simulation.map"),
                         r.integer("simulation.enemyCapacity"),
                         r.integer("simulation.projectileCapacity"),
                         r.integer("simulation.pickupCapacity")),

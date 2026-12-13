@@ -7,6 +7,9 @@ package ua.diploma.survivors.game.sim;
  */
 public final class ProjectileStore {
 
+    /** Найбільше пробивання серед усієї зброї на максимальному рівні. */
+    static final int MAX_PIERCE = 8;
+
     public final float[] posX;
     public final float[] posY;
     /** Одиничний вектор напрямку. */
@@ -19,6 +22,15 @@ public final class ProjectileStore {
     public final byte[] owner;
     public final byte[] archetype;
     public final boolean[] alive;
+    /** Скількох ворогів снаряд ще може зачепити. */
+    public final int[] hitsLeft;
+    /**
+     * Кого він уже зачепив (перші {@link #hitCount}): крізь ворога снаряд летить кілька тіків
+     * поспіль і без цього списку бив би його щотіку. Досить номера слота — слот загиблого
+     * не віддадуть новому ворогу, доки снаряд летить (затримка повторного використання довша за політ).
+     */
+    private final int[][] hitEnemies;
+    private final int[] hitCount;
     private final SlotAllocator slots;
 
     public ProjectileStore(int capacity, int reuseDelayTicks) {
@@ -32,11 +44,14 @@ public final class ProjectileStore {
         owner = new byte[capacity];
         archetype = new byte[capacity];
         alive = new boolean[capacity];
+        hitsLeft = new int[capacity];
+        hitEnemies = new int[capacity][MAX_PIERCE];
+        hitCount = new int[capacity];
         slots = new SlotAllocator(capacity, reuseDelayTicks);
     }
 
     /** @return слот снаряда або −1, якщо ліміт вичерпано (тоді постріл просто не відбувається) */
-    public int spawn(Weapon weapon, float damageValue, int ownerIndex, float x, float y, float angle,
+    public int spawn(Weapon weapon, int level, float damageValue, int ownerIndex, float x, float y, float angle,
                      int tick, int tickRate) {
         int i = slots.allocate(tick);
         if (i < 0) {
@@ -51,8 +66,25 @@ public final class ProjectileStore {
         damage[i] = damageValue;
         owner[i] = (byte) ownerIndex;
         archetype[i] = (byte) weapon.projectileArchetype;
+        hitsLeft[i] = weapon.pierce(level);
+        hitCount[i] = 0;
         alive[i] = true;
         return i;
+    }
+
+    /** Запам'ятовує влучання. @return чи снаряд летить далі */
+    public boolean hit(int i, int enemy) {
+        hitEnemies[i][hitCount[i]++] = enemy;
+        return --hitsLeft[i] > 0;
+    }
+
+    public boolean alreadyHit(int i, int enemy) {
+        for (int k = 0; k < hitCount[i]; k++) {
+            if (hitEnemies[i][k] == enemy) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public void remove(int i, int tick) {

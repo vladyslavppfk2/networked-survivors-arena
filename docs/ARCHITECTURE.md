@@ -133,8 +133,6 @@ NetworkedSurvivors/
 │   ├── PROTOCOL_VERSION             # одне число, перевіряється обома сторонами
 │   ├── test-vectors/*.json          # байт-у-байт еталонні пакети для C# і Java тестів
 │   └── movement-vectors/*.json      # еталонні траєкторії руху (паритет prediction)
-├── unity-client/                    # Unity-проєкт (створюється через Unity Hub)
-│   └── Assets/Scripts/...           # див. UNITY_CLIENT.md
 ├── analysis/                        # Python-скрипти обробки результатів експериментів
 ├── experiments/
 │   ├── scenarios/*.yaml             # конфігурації експериментів

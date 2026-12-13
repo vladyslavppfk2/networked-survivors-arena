@@ -45,6 +45,7 @@ src/main/java/ua/diploma/survivors/backend/
 | POST | `/lobbies` | user | створити → `{lobbyCode}` (6 символів) |
 | POST | `/lobbies/{code}/join` | user | приєднатися (макс. 4) |
 | POST | `/lobbies/{code}/leave` | user | вийти (host передається наступному) |
+| POST | `/lobbies/{code}/hero` | user | `{hero: KNIGHT\|ARCHER\|MAGE\|DWARF}`; однакові дозволені, під час матчу — 409 |
 | POST | `/lobbies/{code}/ready` | user | `{ready: bool}` |
 | GET | `/lobbies/{code}` | user | стан лобі; якщо матч стартував — `matchTicket` |
 | POST | `/lobbies/{code}/start` | host | усі ready → створити матч, видати тикети |

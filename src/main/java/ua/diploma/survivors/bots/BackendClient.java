@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import ua.diploma.survivors.protocol.Hero;
 
 /**
  * Проводить ботів тим самим шляхом, яким піде справжній гравець: реєстрація → вхід → лобі →
@@ -58,13 +59,15 @@ final class BackendClient implements AutoCloseable {
     }
 
     /** Збирає всіх в одне лобі, стартує матч і повертає квитки в тому самому порядку. */
-    List<Ticket> startMatch(List<Account> accounts) throws IOException, InterruptedException {
+    List<Ticket> startMatch(List<Account> accounts, List<Hero> heroes) throws IOException, InterruptedException {
         Account host = accounts.getFirst();
         String lobby = "lobbies/" + post("lobbies", host, Map.of()).get("lobbyCode").asString();
-        for (Account account : accounts) {
+        for (int i = 0; i < accounts.size(); i++) {
+            Account account = accounts.get(i);
             if (account != host) {
                 post(lobby + "/join", account, Map.of());
             }
+            post(lobby + "/hero", account, Map.of("hero", heroes.get(i % heroes.size()).name()));
             post(lobby + "/ready", account, Map.of("ready", true));
         }
         post(lobby + "/start", host, Map.of());

@@ -13,6 +13,8 @@ public final class ReliableMessageType {
     public static final int LEVEL_UP_OFFER = 0x05;
     public static final int UPGRADE_APPLIED = 0x06;
     public static final int MATCH_END = 0x07;
+    public static final int CHESTS = 0x08;
+    public static final int CHEST_OPENED = 0x09;
 
     public static final int UPGRADE_CHOICE = 0x81;
     public static final int CLIENT_READY = 0x82;

@@ -14,7 +14,8 @@ import ua.diploma.survivors.protocol.message.InputCommand;
  *   <li>з ворогами гравець не стикається (лише отримує шкоду) — інакше клієнту довелося б
  *       передбачати ще й ворогів (NETWORK_SYNCHRONIZATION.md §2).</li>
  * </ul>
- * Паритет C#/Java перевірятимуть спільні еталонні траєкторії з shared-protocol/movement-vectors.
+ * Стіни теж однакові в обох: їх рахує {@link GameMap#move}, копія якого є в C#.
+ * Паритет C#/Java перевіряють спільні еталонні траєкторії з shared-protocol/movement-vectors.
  */
 public final class PlayerMovement {
 
@@ -25,7 +26,7 @@ public final class PlayerMovement {
     private PlayerMovement() {
     }
 
-    public static void step(PlayerEntity player, InputCommand command, float dt, float arenaHalfSize) {
+    public static void step(PlayerEntity player, InputCommand command, float dt, GameMap map) {
         // −128 теоретично можливий у знаковому байті, але «вліво» має бути не швидше, ніж «вправо».
         float x = Math.max(-AXIS_MAX, command.moveX()) / AXIS_MAX;
         float y = Math.max(-AXIS_MAX, command.moveY()) / AXIS_MAX;
@@ -44,12 +45,11 @@ public final class PlayerMovement {
         float speed = player.moveSpeed();
         player.velX = x * speed;
         player.velY = y * speed;
-        player.posX = clamp(player.posX + player.velX * dt, -arenaHalfSize, arenaHalfSize);
-        player.posY = clamp(player.posY + player.velY * dt, -arenaHalfSize, arenaHalfSize);
+        float[] position = new float[2];
+        map.move(player.posX, player.posY, player.posX + player.velX * dt, player.posY + player.velY * dt,
+                PlayerEntity.RADIUS, position);
+        player.posX = position[0];
+        player.posY = position[1];
         player.aimAngle = command.aimAngle();
-    }
-
-    private static float clamp(float value, float min, float max) {
-        return Math.max(min, Math.min(max, value));
     }
 }

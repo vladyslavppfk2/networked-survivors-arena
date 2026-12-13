@@ -26,6 +26,7 @@ import ua.diploma.survivors.backend.match.MatchReport.Outcome;
 import ua.diploma.survivors.backend.match.MatchReport.ParticipantReport;
 import ua.diploma.survivors.backend.player.ProfileService;
 import ua.diploma.survivors.backend.player.StatsService;
+import ua.diploma.survivors.protocol.Hero;
 import ua.diploma.survivors.protocol.ProtocolConstants;
 
 /** Життєвий цикл матчу в базі: створення з лобі → старт → прийом результату. */
@@ -58,6 +59,10 @@ public class MatchService {
         this.clock = clock;
     }
 
+    /** Хто і за кого грає. */
+    public record Entrant(UUID userId, Hero hero) {
+    }
+
     /** Рядок історії: підсумок матчу і власні показники гравця в ньому. */
     public record HistoryEntry(UUID matchId, Outcome outcome, Instant finishedAt, long durationMs, int wavesReached,
                                int kills, long damageDealt, int experienceGained, long survivalTimeMs,
@@ -74,21 +79,22 @@ public class MatchService {
                              long durationMs) {
     }
 
-    public record ParticipantView(UUID userId, String displayName, int slotIndex, int kills, long damageDealt,
+    public record ParticipantView(UUID userId, String displayName, int slotIndex, Hero hero, int kills, long damageDealt,
                                   long damageReceived, int experienceGained, long survivalTimeMs,
                                   FinalStatus finalStatus) {
     }
 
-    /** @param roster учасники в порядку слотів: позиція в списку стане {@code clientIndex} у грі */
+    /** @param entrants учасники в порядку слотів: позиція в списку стане {@code clientIndex} у грі */
     @Transactional
-    public UUID create(List<UUID> roster) {
+    public UUID create(List<Entrant> entrants) {
         UUID id = UuidV7.next(clock);
         matches.saveAndFlush(new MatchEntity(id, properties.gameServer().version(),
                 ProtocolConstants.PROTOCOL_VERSION, clock.instant()));
-        for (int slot = 0; slot < roster.size(); slot++) {
-            participants.save(new ParticipantEntity(id, roster.get(slot), slot));
+        for (int slot = 0; slot < entrants.size(); slot++) {
+            Entrant entrant = entrants.get(slot);
+            participants.save(new ParticipantEntity(id, entrant.userId(), slot, entrant.hero()));
         }
-        log.info("Match {} allocated for {} players", id, roster.size());
+        log.info("Match {} allocated for {} players", id, entrants.size());
         return id;
     }
 
@@ -199,7 +205,8 @@ public class MatchService {
 
     private ParticipantView toView(ParticipantEntity p) {
         ParticipantReport r = p.toReport();
-        return new ParticipantView(p.getUserId(), profiles.displayName(p.getUserId()), p.getSlotIndex(), r.kills(),
+        return new ParticipantView(p.getUserId(), profiles.displayName(p.getUserId()), p.getSlotIndex(), p.getHero(),
+                r.kills(),
                 r.damageDealt(), r.damageReceived(), r.experienceGained(), r.survivalTimeMs(), r.finalStatus());
     }
 

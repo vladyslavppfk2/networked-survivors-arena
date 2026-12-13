@@ -1,5 +1,6 @@
 package ua.diploma.survivors.game.sim;
 
+import ua.diploma.survivors.protocol.Hero;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.PlayerState;
 
 /**
@@ -14,7 +15,6 @@ import ua.diploma.survivors.protocol.message.SnapshotMessage.PlayerState;
  */
 public final class PlayerEntity {
 
-    public static final int BASE_HP = 100;
     /** Радіус «тіла» для контакту з ворогами, м. */
     public static final float RADIUS = 0.4f;
     public static final float BASE_PICKUP_RADIUS = 1.0f;
@@ -22,12 +22,14 @@ public final class PlayerEntity {
     public final int clientIndex;
     /** Id сутностей 1..4 зарезервовані за гравцями. */
     public final int entityId;
+    public final Hero hero;
+    public final HeroStats stats;
     public float posX;
     public float posY;
     public float velX;
     public float velY;
     public int aimAngle;
-    public int hp = BASE_HP;
+    public int hp;
     public int state = PlayerState.STATE_ALIVE;
 
     // ---- зброя й апгрейди ----
@@ -61,11 +63,18 @@ public final class PlayerEntity {
     public int survivalTicks;
 
     public PlayerEntity(int clientIndex, float spawnX, float spawnY) {
+        this(clientIndex, Hero.DEFAULT, spawnX, spawnY);
+    }
+
+    public PlayerEntity(int clientIndex, Hero hero, float spawnX, float spawnY) {
         this.clientIndex = clientIndex;
         this.entityId = clientIndex + 1;
+        this.hero = hero;
+        this.stats = HeroStats.of(hero);
+        this.hp = stats.maxHp();
         this.posX = spawnX;
         this.posY = spawnY;
-        upgradeLevels[Upgrade.BOLT.ordinal()] = 1; // стартова зброя
+        upgradeLevels[Upgrade.forWeapon(stats.weapon()).ordinal()] = 1; // основна зброя є одразу
     }
 
     public boolean isAlive() {
@@ -81,12 +90,18 @@ public final class PlayerEntity {
     }
 
     public int maxHp() {
-        return BASE_HP + 20 * upgradeLevel(Upgrade.MAX_HP);
+        return stats.maxHp() + 20 * upgradeLevel(Upgrade.MAX_HP);
     }
 
-    /** Швидкість руху, м/с. <b>Формула має збігатися з C#</b> — від неї залежить prediction. */
+    /** Швидкість руху, м/с. <b>Множник апгрейду має збігатися з C#</b> — від нього залежить prediction. */
     public float moveSpeed() {
-        return PlayerMovement.SPEED * (1 + 0.08f * upgradeLevel(Upgrade.MOVE_SPEED));
+        return stats.moveSpeed() * (1 + 0.08f * upgradeLevel(Upgrade.MOVE_SPEED));
+    }
+
+    /** Чи можна запропонувати апгрейд: не на максимумі і це не основна зброя іншого героя. */
+    public boolean canTake(Upgrade upgrade) {
+        return upgradeLevel(upgrade) < upgrade.maxLevel
+                && (upgrade.weapon == null || !upgrade.weapon.manual() || upgrade.weapon == stats.weapon());
     }
 
     public float might() {

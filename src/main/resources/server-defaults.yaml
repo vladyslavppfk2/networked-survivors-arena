@@ -17,6 +17,7 @@ simulation:
   snapshotInterval: 2            # снапшот кожні N тіків
   maxMatches: 4
   arenaHalfSize: 50              # арена — квадрат від -50 до 50 метрів
+  map: none                      # карта зі стінами й сундуками (maps/<назва>.txt) або none — порожня арена, як в експериментах
   enemyCapacity: 4096            # розмір сховища ворогів (пам'ять виділяється один раз на матч)
   projectileCapacity: 1024
   pickupCapacity: 2048           # кристали досвіду на землі

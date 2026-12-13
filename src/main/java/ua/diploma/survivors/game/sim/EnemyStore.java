@@ -23,6 +23,9 @@ public final class EnemyStore {
     public final float[] hp;
     /** HP при народженні: з хвилями вороги товстішають, тож тип сам по собі цього не визначає. */
     public final float[] maxHp;
+    /** Відкидання від удару, м: додається до руху ворога в найближчому тіці й обнуляється. */
+    public final float[] knockX;
+    public final float[] knockY;
     public final byte[] archetype;
     public final boolean[] alive;
     private final SlotAllocator slots;
@@ -35,6 +38,8 @@ public final class EnemyStore {
         heading = new float[capacity];
         hp = new float[capacity];
         maxHp = new float[capacity];
+        knockX = new float[capacity];
+        knockY = new float[capacity];
         archetype = new byte[capacity];
         alive = new boolean[capacity];
         slots = new SlotAllocator(capacity, reuseDelayTicks);
@@ -56,6 +61,8 @@ public final class EnemyStore {
         velX[i] = 0;
         velY[i] = 0;
         heading[i] = 0;
+        knockX[i] = 0;
+        knockY[i] = 0;
         hp[i] = type.baseHp * hpMultiplier;
         maxHp[i] = hp[i];
         archetype[i] = (byte) type.id;

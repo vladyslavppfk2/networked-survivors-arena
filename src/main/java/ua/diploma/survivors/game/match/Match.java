@@ -11,19 +11,23 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import ua.diploma.survivors.game.ServerConfig;
 import ua.diploma.survivors.game.ServerConfig.ProjectileReplication;
+import ua.diploma.survivors.game.ServerConfig;
 import ua.diploma.survivors.game.net.ClientSession;
 import ua.diploma.survivors.game.net.ConnectionTable;
 import ua.diploma.survivors.game.net.PacketSender;
 import ua.diploma.survivors.game.replication.ClientReplicator;
+import ua.diploma.survivors.game.sim.GameMap;
 import ua.diploma.survivors.game.sim.PlayerEntity;
+import ua.diploma.survivors.game.sim.Upgrade;
 import ua.diploma.survivors.game.sim.World;
 import ua.diploma.survivors.game.sim.WorldListener;
 import ua.diploma.survivors.protocol.PacketType;
 import ua.diploma.survivors.protocol.ProtocolConstants;
 import ua.diploma.survivors.protocol.ProtocolException;
 import ua.diploma.survivors.protocol.message.GameEvent;
+import ua.diploma.survivors.protocol.message.GameplayMessages.ChestOpened;
+import ua.diploma.survivors.protocol.message.GameplayMessages.Chests;
 import ua.diploma.survivors.protocol.message.GameplayMessages.LevelUpOffer;
 import ua.diploma.survivors.protocol.message.GameplayMessages.MatchEnd;
 import ua.diploma.survivors.protocol.message.GameplayMessages.Outcome;
@@ -90,6 +94,7 @@ public final class Match {
     private final UUID id;
     private final List<UUID> roster;
     private final ServerConfig config;
+    private final GameMap map;
     private final PacketSender sender;
     private final ConnectionTable connections;
     private final Consumer<Match> onClosed;
@@ -134,11 +139,12 @@ public final class Match {
     /** Номер пакета, який зараз збирається в {@link #packet} (між beginSequenced і finishSequenced). */
     private int lastSequence;
 
-    Match(UUID id, List<UUID> roster, ServerConfig config, PacketSender sender,
+    Match(UUID id, List<UUID> roster, ServerConfig config, GameMap map, PacketSender sender,
           ConnectionTable connections, MetricsSink metricsSink, MatchReporter reporter, Consumer<Match> onClosed) {
         this.id = id;
         this.roster = List.copyOf(roster);
         this.config = config;
+        this.map = map;
         this.sender = sender;
         this.connections = connections;
         this.metricsSink = metricsSink;
@@ -146,7 +152,7 @@ public final class Match {
         this.onClosed = onClosed;
         this.tickNanos = 1_000_000_000L / config.simulation().tickRate();
         this.timeoutNanos = config.network().connectionTimeoutMs() * 1_000_000L;
-        this.world = new World(config.simulation(), config.spawning(), config.match(), random.nextLong(),
+        this.world = new World(config.simulation(), map, config.spawning(), config.match(), random.nextLong(),
                 new WorldEvents(), config.replication().lagCompensation());
         this.snapshotFormat = ClientReplicator.formatOf(config.replication());
         this.thread = Thread.ofPlatform().name("match-" + id.toString().substring(0, 8)).unstarted(this::run);
@@ -408,6 +414,16 @@ public final class Match {
             broadcastReliable(ReliableMessageType.UPGRADE_APPLIED,
                     new UpgradeApplied(clientIndex, upgradeId, newLevel).encode());
         }
+
+        @Override
+        public void onChestsChanged(int mask) {
+            broadcastReliable(ReliableMessageType.CHESTS, new Chests(mask).encode());
+        }
+
+        @Override
+        public void onChestOpened(ChestOpened opened) {
+            broadcastReliable(ReliableMessageType.CHEST_OPENED, opened.encode());
+        }
     }
 
     private static byte[] offer(int offerId, int[] upgradeIds) {
@@ -463,7 +479,7 @@ public final class Match {
         session.replicator = new ClientReplicator(config.replication(), config.simulation().enemyCapacity(),
                 config.simulation().projectileCapacity(), config.simulation().pickupCapacity());
         sessions[slot] = session;
-        PlayerEntity player = world.addPlayer(slot, spawnX(slot), spawnY(slot));
+        PlayerEntity player = world.addPlayer(slot, token.hero(), spawnX(slot), spawnY(slot));
         if (!anyoneJoined) {
             anyoneJoined = true;
             firstJoinTick = world.tick();
@@ -473,9 +489,13 @@ public final class Match {
 
         // Новенькому (або тому, хто перепідключився) розповідаємо все, що він мав би вже знати.
         enqueueReliable(session, ReliableMessageType.MATCH_STATE, new MatchState(phase, phaseStartTick).encode());
+        introduce(session, session);
         if (world.wave() > 0) {
             enqueueReliable(session, ReliableMessageType.WAVE_STARTED,
                     new WaveStarted(world.wave(), lastWaveStartTick).encode());
+        }
+        if (world.chestMask() != 0) {
+            enqueueReliable(session, ReliableMessageType.CHESTS, new Chests(world.chestMask()).encode());
         }
         if (player.offerId != 0) {
             enqueueReliable(session, ReliableMessageType.LEVEL_UP_OFFER, offer(player.offerId, player.offer));
@@ -485,13 +505,29 @@ public final class Match {
         }
         for (ClientSession other : sessions) {
             if (other != null && other != session) {
-                enqueueReliable(session, ReliableMessageType.PLAYER_JOINED,
-                        new PlayerJoined(other.clientIndex, other.displayName).encode());
-                enqueueReliable(other, ReliableMessageType.PLAYER_JOINED,
-                        new PlayerJoined(session.clientIndex, session.displayName).encode());
+                introduce(other, session);
+                introduce(session, other);
             }
         }
-        log.info("Match {}: player {} '{}' joined from {}", id, slot, token.displayName(), from);
+        log.info("Match {}: player {} '{}' ({}) joined from {}", id, slot, token.displayName(), player.hero, from);
+    }
+
+    /**
+     * Розповідає {@code to} про гравця {@code who}: ім'я, герой і вже взяті апгрейди. Апгрейди
+     * потрібні тим, хто зайшов посеред матчу: від них залежить власна швидкість (prediction)
+     * і те, чи малювати ауру товариша.
+     */
+    private void introduce(ClientSession who, ClientSession to) {
+        PlayerEntity player = world.player(who.clientIndex);
+        enqueueReliable(to, ReliableMessageType.PLAYER_JOINED,
+                new PlayerJoined(who.clientIndex, player.hero, player.stats.moveSpeed(), who.displayName).encode());
+        for (Upgrade upgrade : Upgrade.values()) {
+            int level = player.upgradeLevel(upgrade);
+            if (level > 0) {
+                enqueueReliable(to, ReliableMessageType.UPGRADE_APPLIED,
+                        new UpgradeApplied(who.clientIndex, upgrade.id, level).encode());
+            }
+        }
     }
 
     private void onIncomingPacket(MatchEvent.IncomingPacket in, long now) {
@@ -682,7 +718,9 @@ public final class Match {
                 config.simulation().snapshotInterval(),
                 world.tick(),
                 config.replication().flags(),
-                config.simulation().arenaHalfSize());
+                map.halfSize,
+                map.hash(),
+                map.name);
         accept.write(packet.begin(PacketType.CONNECT_ACCEPT));
         sender.send(packet.array(), packet.seal(), session.address);
     }
