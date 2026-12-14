@@ -147,6 +147,7 @@ public final class GameplayMessages {
             long durationMillis,
             int totalEnemiesKilled,
             int totalEnemiesSpawned,
+            int chestGold,
             List<PlayerResult> players) {
 
         public MatchEnd {
@@ -154,12 +155,13 @@ public final class GameplayMessages {
         }
 
         public byte[] encode() {
-            ByteBuffer buf = buffer(1 + 2 + 8 + 4 + 4 + 1 + players.size() * (1 + 4 + 8 + 8 + 4 + 1 + 8 + 1));
+            ByteBuffer buf = buffer(1 + 2 + 8 + 4 + 4 + 4 + 1 + players.size() * (1 + 4 + 8 + 8 + 4 + 1 + 8 + 1));
             buf.put((byte) outcome.ordinal())
                     .putShort((short) wavesReached)
                     .putLong(durationMillis)
                     .putInt(totalEnemiesKilled)
                     .putInt(totalEnemiesSpawned)
+                    .putInt(chestGold)
                     .put((byte) players.size());
             for (PlayerResult p : players) {
                 buf.put((byte) p.clientIndex())
@@ -181,6 +183,7 @@ public final class GameplayMessages {
             long duration = Payloads.i64(buf);
             int killed = Payloads.i32(buf);
             int spawned = Payloads.i32(buf);
+            int chestGold = Payloads.i32(buf);
             int count = Payloads.u8(buf);
             List<PlayerResult> players = new ArrayList<>(count);
             for (int i = 0; i < count; i++) {
@@ -194,7 +197,7 @@ public final class GameplayMessages {
                         Payloads.i64(buf),
                         enumAt(FinalStatus.values(), Payloads.u8(buf))));
             }
-            return new MatchEnd(outcome, waves, duration, killed, spawned, players);
+            return new MatchEnd(outcome, waves, duration, killed, spawned, chestGold, players);
         }
     }
 

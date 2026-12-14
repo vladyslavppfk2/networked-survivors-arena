@@ -133,7 +133,7 @@ class BotServerIntegrationTest {
             assertThat(messages).anySatisfy(m -> {
                 assertThat(m.type()).isEqualTo(ReliableMessageType.PLAYER_JOINED);
                 assertThat(PlayerJoined.decode(m.data()).clientIndex()).isEqualTo(second.clientIndex());
-                assertThat(PlayerJoined.decode(m.data()).hero()).isEqualTo(Hero.KNIGHT);
+                assertThat(PlayerJoined.decode(m.data()).loadout().hero()).isEqualTo(Hero.KNIGHT);
             });
             assertThat(messages).as("player is told about their own hero too").anySatisfy(m -> {
                 assertThat(m.type()).isEqualTo(ReliableMessageType.PLAYER_JOINED);
@@ -252,7 +252,7 @@ class BotServerIntegrationTest {
                         .extracting(m -> PlayerJoined.decode(m.data()))
                         .anySatisfy(p -> {
                             assertThat(p.clientIndex()).isEqualTo(back.clientIndex());
-                            assertThat(p.hero()).isEqualTo(Hero.KNIGHT);
+                            assertThat(p.loadout().hero()).isEqualTo(Hero.KNIGHT);
                             assertThat(p.moveSpeed()).isEqualTo(HeroStats.of(Hero.KNIGHT).moveSpeed());
                         });
             }

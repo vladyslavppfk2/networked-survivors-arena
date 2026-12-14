@@ -7,7 +7,9 @@ import java.security.KeyPair;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import ua.diploma.survivors.protocol.Gear;
 import ua.diploma.survivors.protocol.Hero;
+import ua.diploma.survivors.protocol.Loadout;
 import ua.diploma.survivors.protocol.message.HandshakeMessages;
 import ua.diploma.survivors.protocol.packet.DisconnectReason;
 
@@ -19,7 +21,8 @@ class ConnectTokensTest {
     private final UUID friend = UUID.randomUUID();
 
     private ConnectToken token(UUID user, long expiresAt) {
-        return new ConnectToken(UUID.randomUUID(), user, "Тарас", Hero.MAGE, List.of(me, friend), NOW, expiresAt, new byte[16]);
+        return new ConnectToken(UUID.randomUUID(), user, "Тарас",
+                new Loadout(Hero.MAGE, Gear.STORM_STAFF, Gear.WIND_AMULET), List.of(me, friend), NOW, expiresAt, new byte[16]);
     }
 
     @Test
@@ -31,7 +34,8 @@ class ConnectTokensTest {
 
         assertThat(verified.userId()).isEqualTo(me);
         assertThat(verified.displayName()).isEqualTo("Тарас");
-        assertThat(verified.hero()).isEqualTo(Hero.MAGE);
+        assertThat(verified.loadout())
+                .isEqualTo(new Loadout(Hero.MAGE, Gear.STORM_STAFF, Gear.WIND_AMULET));
         assertThat(verified.roster()).containsExactly(me, friend);
         assertThat(verified.rosterIndex()).isZero();
         assertThat(signed.length).isLessThanOrEqualTo(HandshakeMessages.MAX_TOKEN_SIZE);

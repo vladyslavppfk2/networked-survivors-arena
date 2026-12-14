@@ -2,7 +2,7 @@ package ua.diploma.survivors.protocol.token;
 
 import java.util.List;
 import java.util.UUID;
-import ua.diploma.survivors.protocol.Hero;
+import ua.diploma.survivors.protocol.Loadout;
 
 /**
  * «Квиток» на підключення до матчу (ADR-006, NETWORK_PROTOCOL.md §3.2).
@@ -13,7 +13,7 @@ import ua.diploma.survivors.protocol.Hero;
  *
  * <p>Клієнт токен не розбирає — для нього це просто непрозорі байти, які треба переслати.
  *
- * @param hero   герой, обраний у лобі; підпис не дає підмінити його по дорозі
+ * @param loadout герой, обраний у лобі, і його спорядження; підпис не дає підмінити їх по дорозі
  * @param roster усі учасники матчу; сервер не пустить нікого, кого тут немає
  * @param nonce  випадкові байти, щоб два токени з однаковими полями все одно відрізнялись
  */
@@ -21,7 +21,7 @@ public record ConnectToken(
         UUID matchId,
         UUID userId,
         String displayName,
-        Hero hero,
+        Loadout loadout,
         List<UUID> roster,
         long issuedAtMillis,
         long expiresAtMillis,

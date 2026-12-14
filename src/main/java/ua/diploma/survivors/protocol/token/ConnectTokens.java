@@ -12,7 +12,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
-import ua.diploma.survivors.protocol.Hero;
+import ua.diploma.survivors.protocol.Gear;
+import ua.diploma.survivors.protocol.Loadout;
 import ua.diploma.survivors.protocol.packet.DisconnectReason;
 
 /**
@@ -27,7 +28,7 @@ import ua.diploma.survivors.protocol.packet.DisconnectReason;
 public final class ConnectTokens {
 
     public static final int SIGNATURE_SIZE = 64;
-    private static final int VERSION = 2;
+    private static final int VERSION = 3;
     private static final String ALGORITHM = "Ed25519";
 
     private ConnectTokens() {
@@ -89,7 +90,9 @@ public final class ConnectTokens {
         putUuid(buf, t.matchId());
         putUuid(buf, t.userId());
         buf.put((byte) name.length).put(name);
-        buf.put((byte) t.hero().id());
+        buf.put((byte) t.loadout().hero().id());
+        buf.put((byte) Gear.idOf(t.loadout().weapon()));
+        buf.put((byte) Gear.idOf(t.loadout().amulet()));
         buf.put((byte) t.roster().size());
         t.roster().forEach(id -> putUuid(buf, id));
         buf.putLong(t.issuedAtMillis());
@@ -110,7 +113,8 @@ public final class ConnectTokens {
             UUID userId = getUuid(buf);
             byte[] name = new byte[Byte.toUnsignedInt(buf.get())];
             buf.get(name);
-            Hero hero = Hero.byId(Byte.toUnsignedInt(buf.get()));
+            Loadout loadout = Loadout.byIds(Byte.toUnsignedInt(buf.get()), Byte.toUnsignedInt(buf.get()),
+                    Byte.toUnsignedInt(buf.get()));
             int rosterSize = Byte.toUnsignedInt(buf.get());
             List<UUID> roster = new ArrayList<>(rosterSize);
             for (int i = 0; i < rosterSize; i++) {
@@ -123,7 +127,7 @@ public final class ConnectTokens {
             if (buf.hasRemaining()) {
                 throw new TokenException(DisconnectReason.INVALID_TOKEN, "trailing bytes in token");
             }
-            return new ConnectToken(matchId, userId, new String(name, StandardCharsets.UTF_8), hero, roster,
+            return new ConnectToken(matchId, userId, new String(name, StandardCharsets.UTF_8), loadout, roster,
                     issuedAt, expiresAt, nonce);
         } catch (BufferUnderflowException | IllegalArgumentException e) {
             throw new TokenException(DisconnectReason.INVALID_TOKEN, "malformed token");

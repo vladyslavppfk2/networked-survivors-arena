@@ -18,6 +18,7 @@
 │   │   ├── lobby/      лобі
 │   │   ├── match/      квитки, прийом результатів, історія
 │   │   ├── player/     профіль і статистика
+│   │   ├── shop/       золото, покупки, спорядження героїв
 │   │   └── common/     безпека, налаштування, помилки
 │   └── bots/           боти для перевірки сервера
 ├── src/main/resources/ server-defaults.yaml (гра), application.yml і db/migration (backend), logback.xml
@@ -47,6 +48,7 @@ Unity-клієнт — в окремому репозиторії [networked-sur
 | Пакет / клас | Відповідає за |
 |---|---|
 | `PacketType`, `ProtocolConstants`, `ProtocolException` | типи пакетів, ліміти (розмір payload, версія), помилка «зіпсований/чужий пакет» |
+| `Hero`, `Gear`, `Loadout` | коди героїв і предметів та їх поєднання — спільні для backend і game server |
 | `packet/BitWriter`, `BitReader` | побітовий запис/читання (LSB-first) — основа всіх компактних форматів |
 | `packet/IndexDelta` | кодування індексів сутностей приростами (5/10/18 біт) |
 | `packet/PacketHeader`, `PacketBuilder`, `PacketReader`, `PacketCrc` | 20-байтний заголовок, збирання і перевірка пакета з CRC32 |
@@ -112,6 +114,7 @@ Unity-клієнт — в окремому репозиторії [networked-sur
 | `match/MatchService`, `MatchReportValidator` | життєвий цикл матчу в базі, прийом і перевірка результату |
 | `match/ConnectTokenIssuer` | підписує квитки на матч |
 | `match/InternalMatchController` | ендпоінти `/internal/**` для game server-а |
+| `shop/ShopService` | магазин: баланс, купівля, спорядження; `match/GoldReward` рахує золото за матч |
 | `player/ProfileService`, `StatsService`, `LevelCurve` | профіль, досвід і рівень акаунта, статистика |
 | `common/SecurityConfig`, `ServiceSecretFilter`, `AuthRateLimitFilter` | хто куди має доступ, обмеження частоти запитів |
 | `common/BackendProperties`, `GlobalExceptionHandler` | налаштування; помилки у форматі RFC 9457 |
@@ -137,7 +140,7 @@ Unity-клієнт — в окремому репозиторії [networked-sur
 | `game/replication/ClientReplicatorTest` | бюджет, синхронізація попри втрати, пріоритети, зона інтересу |
 | `game/sim/GameMapTest` | читання і перевірка карти, зіткнення, промені |
 | `game/sim/MovementVectorsTest` | еталонні вектори руху актуальні |
-| `backend/LobbyAndMatchApiTest`, `AuthApiTest` | REST API зі справжнім PostgreSQL: від реєстрації до історії матчів, негативні кейси безпеки |
+| `backend/LobbyAndMatchApiTest`, `AuthApiTest`, `ShopApiTest` | REST API зі справжнім PostgreSQL: від реєстрації до історії матчів, негативні кейси безпеки |
 | `ArchitectureTest` | межі між частинами коду |
 | `bots/BotServerIntegrationTest` | справжній сервер + боти через UDP з поганою мережею: з'єднання, повний матч, усі техніки реплікації разом |
 

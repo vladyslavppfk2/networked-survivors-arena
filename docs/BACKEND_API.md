@@ -9,6 +9,7 @@ src/main/java/ua/diploma/survivors/backend/
 ├── lobby/           # LobbyController, LobbyService (in-memory), Lobby
 ├── match/           # MatchController, MatchService, MatchReportValidator, ConnectTokenIssuer,
 │                    # InternalMatchController (тільки для game server), сутності
+├── shop/            # ShopController, ShopService: золото, покупки, спорядження
 ├── player/          # ProfileController, ProfileService, StatsController, StatsService, LevelCurve
 └── common/          # SecurityConfig, ServiceSecretFilter, AuthRateLimitFilter, BackendProperties,
                      # ApiException, GlobalExceptionHandler, PageResponse, UuidV7
@@ -39,6 +40,9 @@ src/main/java/ua/diploma/survivors/backend/
 | POST | `/auth/logout` | — | `{refreshToken}` → відкликати; access token не потрібен, бо міг уже протермінуватись |
 | GET | `/profiles/me` | user | профіль + розблокування |
 | PATCH | `/profiles/me` | user | змінити `displayName` |
+| GET | `/shop` | user | `{gold, items[code, hero, price, owned], loadouts[hero, weapon, amulet]}`; `hero = null` — амулет |
+| POST | `/shop/items/{code}/buy` | user | купити; ціну знає лише сервер. 409 `NOT_ENOUGH_GOLD` або `ALREADY_OWNED` |
+| POST | `/shop/loadouts/{hero}` | user | `{weapon, amulet}`, порожньо — зняти. 409 `NOT_OWNED`, 400 `WRONG_SLOT`. Діє з наступного матчу |
 | GET | `/players/{userId}/stats` | user | агрегована статистика |
 | GET | `/players/{userId}/matches?page&size` | user | історія матчів |
 | GET | `/matches/{matchId}` | учасник | деталі матчу, учасники, результат; чужому — 404 |
@@ -66,7 +70,7 @@ src/main/java/ua/diploma/survivors/backend/
   "serverPort": 7777,
   "connectToken": "base64...",
   "expiresAt": "2026-12-10T14:00:30Z",
-  "protocolVersion": 1
+  "protocolVersion": 4
 }
 ```
 
@@ -107,11 +111,12 @@ sequenceDiagram
 - `duration_ms` = 0 (дозволено лише для `ABORTED`) або більша за реальний час від `created_at` (+ допуск 10 с);
 - `kills` гравців у сумі > `total_enemies_killed`, `total_enemies_killed` > `total_enemies_spawned`;
 - значення перевищують фізично можливі межі (напр. `damage_dealt / survival_time` > `survivors.match.max-damage-per-second`);
-- `survival_time_ms` > `duration_ms`.
+- `survival_time_ms` > `duration_ms`;
+- золота із сундуків більше ніж 1000 за кожну пройдену хвилю.
 
 Неіснуючий матч → `404`. Повторний звіт з тим самим вмістом → `200` (ідемпотентність, бо game server повторює при збоях мережі), інший звіт для вже закритого матчу → `409`.
 
-`ABORTED` потрапляє в історію, але не дає досвіду і не змінює статистику. Матч, про який немає звіту 2 години, backend сам переводить в `ABORTED`.
+`ABORTED` потрапляє в історію, але не дає ні досвіду, ні золота і не змінює статистику. Матч, про який немає звіту 2 години, backend сам переводить в `ABORTED`.
 
 ## 6. Тестування
 

@@ -11,6 +11,7 @@ package ua.diploma.survivors.game.sim;
  *       в режимі {@code projectiles: state};</li>
  *   <li>{@link #AURA} — сама б'є всіх поруч: снарядів немає, зате багато подій HIT.</li>
  * </ul>
+ * Тут базові числа; чим відрізняється куплена зброя — {@link WeaponStats}.
  * Рівень зброї (1..{@link #MAX_LEVEL}) підвищує шкоду на 25 % за рівень; NOVA додатково отримує
  * більше снарядів, AURA — більший радіус.
  */
@@ -66,15 +67,6 @@ public enum Weapon {
      */
     public boolean manual() {
         return kind == Kind.AIMED_PROJECTILE || kind == Kind.HITSCAN || kind == Kind.MELEE;
-    }
-
-    /** Скількох ворогів снаряд може зачепити, перш ніж зникне. */
-    public int pierce(int level) {
-        return this == AXE ? 2 + level : 1;
-    }
-
-    public float damageAt(int level, float might) {
-        return damage * (1 + 0.25f * (level - 1)) * might;
     }
 
     public int novaCount(int level) {

@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import ua.diploma.survivors.protocol.Hero;
+import ua.diploma.survivors.protocol.Loadout;
 import ua.diploma.survivors.protocol.token.ConnectToken;
 import ua.diploma.survivors.protocol.token.ConnectTokens;
 import ua.diploma.survivors.protocol.token.Ed25519Keys;
@@ -65,7 +66,7 @@ public final class DevTokens {
             byte[] nonce = new byte[ConnectToken.NONCE_SIZE];
             RANDOM.nextBytes(nonce);
             ConnectToken token = new ConnectToken(matchId, roster.get(i), namePrefix + "-" + (i + 1),
-                    heroes.get(i % heroes.size()), roster,
+                    Loadout.basic(heroes.get(i % heroes.size())), roster,
                     now, now + TOKEN_LIFETIME_MILLIS, nonce);
             tokens.add(ConnectTokens.sign(token, key));
         }

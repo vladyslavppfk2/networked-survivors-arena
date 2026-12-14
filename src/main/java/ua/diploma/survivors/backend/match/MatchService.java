@@ -26,6 +26,7 @@ import ua.diploma.survivors.backend.match.MatchReport.Outcome;
 import ua.diploma.survivors.backend.match.MatchReport.ParticipantReport;
 import ua.diploma.survivors.backend.player.ProfileService;
 import ua.diploma.survivors.backend.player.StatsService;
+import ua.diploma.survivors.backend.shop.ShopService;
 import ua.diploma.survivors.protocol.Hero;
 import ua.diploma.survivors.protocol.ProtocolConstants;
 
@@ -40,19 +41,21 @@ public class MatchService {
     private final ResultRepository results;
     private final ProfileService profiles;
     private final StatsService stats;
+    private final ShopService shop;
     private final ApplicationEventPublisher events;
     private final BackendProperties properties;
     private final MatchReportValidator validator;
     private final Clock clock;
 
     MatchService(MatchRepository matches, ParticipantRepository participants, ResultRepository results,
-                 ProfileService profiles, StatsService stats, ApplicationEventPublisher events,
-                 BackendProperties properties, Clock clock) {
+                 ProfileService profiles, StatsService stats, ShopService shop,
+                 ApplicationEventPublisher events, BackendProperties properties, Clock clock) {
         this.matches = matches;
         this.participants = participants;
         this.results = results;
         this.profiles = profiles;
         this.stats = stats;
+        this.shop = shop;
         this.events = events;
         this.properties = properties;
         this.validator = new MatchReportValidator(properties.match().maxDamagePerSecond());
@@ -81,7 +84,7 @@ public class MatchService {
 
     public record ParticipantView(UUID userId, String displayName, int slotIndex, Hero hero, int kills, long damageDealt,
                                   long damageReceived, int experienceGained, long survivalTimeMs,
-                                  FinalStatus finalStatus) {
+                                  int goldGained, FinalStatus finalStatus) {
     }
 
     /** @param entrants учасники в порядку слотів: позиція в списку стане {@code clientIndex} у грі */
@@ -109,7 +112,7 @@ public class MatchService {
 
     /**
      * Приймає звіт: усе або нічого, в одній транзакції. Рядок матчу заблокований, тому два
-     * однакові звіти (game server повторює їх при збоях мережі) не нарахують досвід двічі.
+     * однакові звіти (game server повторює їх при збоях мережі) не нарахують досвід і золото двічі.
      *
      * <p>{@code noRollbackFor}: відхилений звіт має лишити по собі статус REJECTED.
      */
@@ -140,15 +143,15 @@ public class MatchService {
         match.closed(aborted ? MatchStatus.ABORTED : MatchStatus.FINISHED, now, report.durationMs());
         results.save(new ResultEntity(matchId, report));
         report.participants().forEach(p -> byUser.get(p.userId()).apply(p));
-        // Перервані матчі лишаються в історії, але досвіду не дають: інакше вигідно було б
+        // Перервані матчі лишаються в історії, але ні досвіду, ні золота не дають: інакше вигідно було б
         // набрати трохи вбивств і одразу вийти.
         if (!aborted) {
-            reward(report);
+            reward(matchId, report, byUser);
         }
         log.info("Match {} closed: {} after {} ms", matchId, report.outcome(), report.durationMs());
     }
 
-    private void reward(MatchReport report) {
+    private void reward(UUID matchId, MatchReport report, Map<UUID, ParticipantEntity> byUser) {
         // Профілі блокуються в сталому порядку, щоб два матчі зі спільними гравцями
         // не могли заблокувати один одного навхрест.
         report.participants().stream()
@@ -157,6 +160,9 @@ public class MatchService {
                     profiles.addExperience(p.userId(), p.experienceGained());
                     stats.addMatch(p.userId(), report.outcome() == Outcome.VICTORY, p.kills(), p.damageDealt(),
                             p.survivalTimeMs());
+                    int gold = GoldReward.of(report, p);
+                    byUser.get(p.userId()).rewarded(gold);
+                    shop.reward(p.userId(), matchId, gold);
                 });
     }
 
@@ -207,7 +213,8 @@ public class MatchService {
         ParticipantReport r = p.toReport();
         return new ParticipantView(p.getUserId(), profiles.displayName(p.getUserId()), p.getSlotIndex(), p.getHero(),
                 r.kills(),
-                r.damageDealt(), r.damageReceived(), r.experienceGained(), r.survivalTimeMs(), r.finalStatus());
+                r.damageDealt(), r.damageReceived(), r.experienceGained(), r.survivalTimeMs(), p.getGoldGained(),
+                r.finalStatus());
     }
 
     private MatchEntity findForUpdate(UUID matchId) {

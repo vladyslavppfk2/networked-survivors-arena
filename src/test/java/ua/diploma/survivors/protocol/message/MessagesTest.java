@@ -25,7 +25,9 @@ import ua.diploma.survivors.protocol.message.GameplayMessages.WaveStarted;
 import ua.diploma.survivors.protocol.message.HandshakeMessages.ChallengeResponse;
 import ua.diploma.survivors.protocol.message.HandshakeMessages.ConnectAccept;
 import ua.diploma.survivors.protocol.message.HandshakeMessages.ConnectRequest;
+import ua.diploma.survivors.protocol.Gear;
 import ua.diploma.survivors.protocol.Hero;
+import ua.diploma.survivors.protocol.Loadout;
 import ua.diploma.survivors.protocol.message.LifecycleMessages.PlayerJoined;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.EnemyState;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.PickupState;
@@ -218,7 +220,7 @@ class MessagesTest {
     @Test
     void reliablePacketRoundTrip() {
         List<ReliableMessage> messages = List.of(
-                new ReliableMessage(65535, ReliableMessageType.PLAYER_JOINED, new PlayerJoined(2, Hero.DWARF, 5.6f, "Олена").encode()),
+                new ReliableMessage(65535, ReliableMessageType.PLAYER_JOINED, new PlayerJoined(2, new Loadout(Hero.DWARF, Gear.HATCHETS, null), 5.6f, 0.4f, 11f, 0f, "Олена").encode()),
                 new ReliableMessage(0, ReliableMessageType.CLIENT_READY, new byte[0]));
         ByteBuffer buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN);
         ReliableMessage.writePacket(buf, messages);
@@ -227,7 +229,7 @@ class MessagesTest {
         List<ReliableMessage> read = ReliableMessage.readPacket(buf);
         assertThat(read).hasSize(2);
         assertThat(read.get(0).id()).isEqualTo(65535);
-        assertThat(PlayerJoined.decode(read.get(0).data())).isEqualTo(new PlayerJoined(2, Hero.DWARF, 5.6f, "Олена"));
+        assertThat(PlayerJoined.decode(read.get(0).data())).isEqualTo(new PlayerJoined(2, new Loadout(Hero.DWARF, Gear.HATCHETS, null), 5.6f, 0.4f, 11f, 0f, "Олена"));
         assertThat(read.get(1).type()).isEqualTo(ReliableMessageType.CLIENT_READY);
     }
 
@@ -239,7 +241,7 @@ class MessagesTest {
         assertThat(UpgradeApplied.decode(new UpgradeApplied(3, 4, 5).encode())).isEqualTo(new UpgradeApplied(3, 4, 5));
         assertThat(UpgradeChoice.decode(new UpgradeChoice(42, 2).encode())).isEqualTo(new UpgradeChoice(42, 2));
 
-        MatchEnd end = new MatchEnd(Outcome.VICTORY, 10, 600_000, 1500, 1620, List.of(
+        MatchEnd end = new MatchEnd(Outcome.VICTORY, 10, 600_000, 1500, 1620, 310, List.of(
                 new PlayerResult(0, 700, 12_345_678_901L, 450, 900, 24, 600_000, FinalStatus.SURVIVED),
                 new PlayerResult(2, 3, 40, 100, 5, 2, 31_000, FinalStatus.DISCONNECTED)));
         assertThat(MatchEnd.decode(end.encode())).isEqualTo(end);
@@ -247,7 +249,7 @@ class MessagesTest {
 
     @Test
     void truncatedMatchEndIsProtocolError() {
-        byte[] full = new MatchEnd(Outcome.DEFEAT, 1, 1, 0, 0,
+        byte[] full = new MatchEnd(Outcome.DEFEAT, 1, 1, 0, 0, 0,
                 List.of(new PlayerResult(0, 0, 0, 0, 0, 1, 0, FinalStatus.DIED))).encode();
         assertThatThrownBy(() -> MatchEnd.decode(Arrays.copyOf(full, full.length - 1)))
                 .isInstanceOf(ProtocolException.class);

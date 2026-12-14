@@ -21,6 +21,7 @@ import ua.diploma.survivors.backend.match.MatchClosedEvent;
 import ua.diploma.survivors.backend.match.MatchService.Entrant;
 import ua.diploma.survivors.backend.match.MatchService;
 import ua.diploma.survivors.backend.player.ProfileService;
+import ua.diploma.survivors.backend.shop.ShopService;
 import ua.diploma.survivors.protocol.Hero;
 import ua.diploma.survivors.protocol.token.ConnectToken;
 
@@ -41,16 +42,18 @@ class LobbyService {
 
     private final ProfileService profiles;
     private final MatchService matches;
+    private final ShopService shop;
     private final ConnectTokenIssuer tickets;
     private final BackendProperties properties;
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Lobby> lobbies = new HashMap<>();
 
-    LobbyService(ProfileService profiles, MatchService matches, ConnectTokenIssuer tickets,
+    LobbyService(ProfileService profiles, MatchService matches, ShopService shop, ConnectTokenIssuer tickets,
                  BackendProperties properties, Clock clock) {
         this.profiles = profiles;
         this.matches = matches;
+        this.shop = shop;
         this.tickets = tickets;
         this.properties = properties;
         this.clock = clock;
@@ -131,6 +134,7 @@ class LobbyService {
         if (!lobby.members.stream().allMatch(m -> m.ready)) {
             throw ApiException.conflict("NOT_ALL_READY", "Every player must be ready");
         }
+        lobby.members.forEach(m -> m.matchLoadout = shop.loadout(m.userId, m.hero));
         lobby.matchId = matches.create(lobby.members.stream().map(m -> new Entrant(m.userId, m.hero)).toList());
         lobby.matchRoster = lobby.members.stream().map(m -> m.userId).toList();
     }
@@ -207,7 +211,7 @@ class LobbyService {
                 .toList();
         // Квиток щоразу новий: він діє секунди, а гравцю може знадобитися перепідключитись посеред матчу.
         MatchTicket ticket = lobby.inMatch()
-                ? tickets.issue(lobby.matchId, viewer, self.displayName, self.hero, lobby.matchRoster)
+                ? tickets.issue(lobby.matchId, viewer, self.displayName, self.matchLoadout, lobby.matchRoster)
                 : null;
         return new LobbyView(lobby.code, lobby.inMatch() ? LobbyState.IN_MATCH : LobbyState.OPEN, members, ticket);
     }

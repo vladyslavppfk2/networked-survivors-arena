@@ -17,6 +17,7 @@ public record MatchReport(
         @Min(0) long durationMs,
         @Min(0) int totalEnemiesKilled,
         @Min(0) int totalEnemiesSpawned,
+        @Min(0) int chestGold,
         @NotNull @Size(max = 4) List<@NotNull @Valid ParticipantReport> participants) {
 
     public enum Outcome { VICTORY, DEFEAT, ABORTED }

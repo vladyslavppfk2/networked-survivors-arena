@@ -39,6 +39,12 @@ class MatchReportValidatorTest {
         assertProblem(report(60_000, 5, 5, player(FIRST, 3, 1, 1), player(SECOND, 3, 1, 1)), "more kills");
     }
 
+    @Test
+    void impossibleChestGoldIsRejected() {
+        MatchReport report = new MatchReport(Outcome.DEFEAT, 2, 60_000, 1, 1, 5000, List.of(player(FIRST, 1, 1, 1)));
+        assertProblem(report, "gold");
+    }
+
     private void assertProblem(MatchReport report, String expected) {
         assertThat(check(report)).hasValueSatisfying(problem -> assertThat(problem).contains(expected));
     }
@@ -48,7 +54,7 @@ class MatchReportValidatorTest {
     }
 
     private static MatchReport report(long durationMs, int killed, int spawned, ParticipantReport... players) {
-        return new MatchReport(Outcome.DEFEAT, 1, durationMs, killed, spawned, List.of(players));
+        return new MatchReport(Outcome.DEFEAT, 1, durationMs, killed, spawned, 100, List.of(players));
     }
 
     private static ParticipantReport player(UUID id, int kills, long damage, long survivalMs) {

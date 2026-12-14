@@ -21,6 +21,7 @@ class ResultEntity {
     private int totalEnemiesKilled;
     private int totalEnemiesSpawned;
     private long totalDurationMs;
+    private int chestGold;
 
     protected ResultEntity() {
     }
@@ -32,6 +33,7 @@ class ResultEntity {
         this.totalEnemiesKilled = report.totalEnemiesKilled();
         this.totalEnemiesSpawned = report.totalEnemiesSpawned();
         this.totalDurationMs = report.durationMs();
+        this.chestGold = report.chestGold();
     }
 
     boolean sameAs(MatchReport report) {
@@ -39,7 +41,8 @@ class ResultEntity {
                 && wavesReached == report.wavesReached()
                 && totalEnemiesKilled == report.totalEnemiesKilled()
                 && totalEnemiesSpawned == report.totalEnemiesSpawned()
-                && totalDurationMs == report.durationMs();
+                && totalDurationMs == report.durationMs()
+                && chestGold == report.chestGold();
     }
 
     Outcome getOutcome() {

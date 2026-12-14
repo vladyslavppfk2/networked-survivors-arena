@@ -219,6 +219,7 @@ public final class HttpMatchReporter implements MatchReporter {
                 .append(",\"durationMs\":").append(result.durationMillis())
                 .append(",\"totalEnemiesKilled\":").append(result.totalEnemiesKilled())
                 .append(",\"totalEnemiesSpawned\":").append(result.totalEnemiesSpawned())
+                .append(",\"chestGold\":").append(result.chestGold())
                 .append(",\"participants\":[");
         String separator = "";
         for (PlayerResult p : result.players()) {

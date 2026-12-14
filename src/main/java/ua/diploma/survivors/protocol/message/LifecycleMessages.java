@@ -2,7 +2,8 @@ package ua.diploma.survivors.protocol.message;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import ua.diploma.survivors.protocol.Hero;
+import ua.diploma.survivors.protocol.Gear;
+import ua.diploma.survivors.protocol.Loadout;
 import ua.diploma.survivors.protocol.ProtocolException;
 import ua.diploma.survivors.protocol.packet.DisconnectReason;
 
@@ -35,19 +36,32 @@ public final class LifecycleMessages {
      * і швидкість. Швидкість передаємо числом, щоб таблиця балансу була лише на сервері, —
      * інакше, змінивши її тут і забувши в C#, ми зламали б prediction.
      *
-     * @param moveSpeed швидкість героя без апгрейдів, м/с
+     * @param moveSpeed      швидкість героя зі спорядженням, але без апгрейдів, м/с
+     * @param weaponCooldown пауза між ударами основної зброї, с. Разом з дальністю і дугою клієнт
+     *                       малює з цього власний змах одразу, не чекаючи відповіді сервера
+     * @param weaponReach    дальність основної зброї, м
+     * @param weaponHalfArc  половина кута змаху, рад; 0 — зброя не ближнього бою
      */
-    public record PlayerJoined(int clientIndex, Hero hero, float moveSpeed, String displayName) {
+    public record PlayerJoined(int clientIndex, Loadout loadout, float moveSpeed, float weaponCooldown, float weaponReach,
+                               float weaponHalfArc, String displayName) {
         public byte[] encode() {
-            ByteBuffer buf = buffer(7 + 255);
-            buf.put((byte) clientIndex).put((byte) hero.id()).putFloat(moveSpeed);
+            ByteBuffer buf = buffer(21 + 255);
+            buf.put((byte) clientIndex)
+                    .put((byte) loadout.hero().id())
+                    .put((byte) Gear.idOf(loadout.weapon()))
+                    .put((byte) Gear.idOf(loadout.amulet()))
+                    .putFloat(moveSpeed)
+                    .putFloat(weaponCooldown)
+                    .putFloat(weaponReach)
+                    .putFloat(weaponHalfArc);
             Payloads.putShortString(buf, displayName);
             return trimmed(buf);
         }
 
         public static PlayerJoined decode(byte[] data) {
             ByteBuffer buf = wrap(data);
-            return new PlayerJoined(Payloads.u8(buf), readHero(buf), Payloads.f32(buf), Payloads.shortString(buf));
+            return new PlayerJoined(Payloads.u8(buf), readLoadout(buf), Payloads.f32(buf), Payloads.f32(buf),
+                    Payloads.f32(buf), Payloads.f32(buf), Payloads.shortString(buf));
         }
     }
 
@@ -62,9 +76,9 @@ public final class LifecycleMessages {
         }
     }
 
-    private static Hero readHero(ByteBuffer buf) {
+    private static Loadout readLoadout(ByteBuffer buf) {
         try {
-            return Hero.byId(Payloads.u8(buf));
+            return Loadout.byIds(Payloads.u8(buf), Payloads.u8(buf), Payloads.u8(buf));
         } catch (IllegalArgumentException e) {
             throw new ProtocolException(e.getMessage());
         }

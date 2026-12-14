@@ -9,7 +9,9 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import ua.diploma.survivors.game.ServerConfig;
 import ua.diploma.survivors.game.ServerConfig.SpawnMode;
+import ua.diploma.survivors.protocol.Gear;
 import ua.diploma.survivors.protocol.Hero;
+import ua.diploma.survivors.protocol.Loadout;
 import ua.diploma.survivors.protocol.message.GameEvent;
 import ua.diploma.survivors.protocol.message.GameplayMessages.ChestBonus;
 import ua.diploma.survivors.protocol.message.GameplayMessages.ChestOpened;
@@ -217,7 +219,7 @@ class WorldTest {
     @Test
     void heroesDifferInHealthSpeedAndWeapon() {
         for (Hero hero : Hero.values()) {
-            PlayerEntity player = new PlayerEntity(0, hero, 0, 0);
+            PlayerEntity player = new PlayerEntity(0, Loadout.basic(hero), 0, 0);
             assertThat(player.hp).isEqualTo(player.maxHp()).isEqualTo(HeroStats.of(hero).maxHp());
             assertThat(player.moveSpeed()).isEqualTo(HeroStats.of(hero).moveSpeed());
             assertThat(player.upgradeLevel(Upgrade.forWeapon(HeroStats.of(hero).weapon()))).isEqualTo(1);
@@ -227,7 +229,7 @@ class WorldTest {
 
     @Test
     void mainWeaponOfAnotherHeroIsNeverOffered() {
-        PlayerEntity knight = new PlayerEntity(0, Hero.KNIGHT, 0, 0);
+        PlayerEntity knight = new PlayerEntity(0, Loadout.basic(Hero.KNIGHT), 0, 0);
         assertThat(Stream.of(Upgrade.values()).filter(knight::canTake))
                 .contains(Upgrade.SWORD, Upgrade.NOVA, Upgrade.AURA)
                 .doesNotContain(Upgrade.BOLT, Upgrade.LASER, Upgrade.AXE);
@@ -247,9 +249,127 @@ class WorldTest {
 
     @Test
     void piercingNeverExceedsHitMemory() {
-        for (Weapon weapon : Weapon.values()) {
-            assertThat(weapon.pierce(Weapon.MAX_LEVEL)).isBetween(1, ProjectileStore.MAX_PIERCE);
+        Stream<WeaponStats> thrown = Stream.concat(
+                Stream.of(Weapon.BOLT, Weapon.NOVA, Weapon.AXE).map(WeaponStats::of),
+                Stream.of(Gear.LONGBOW, Gear.TRIPLE_BOW, Gear.GIANT_AXE, Gear.HATCHETS)
+                        .map(g -> WeaponStats.of(new Loadout(g.hero, g, null))));
+        assertThat(thrown).allSatisfy(stats ->
+                assertThat(stats.pierceAt(Weapon.MAX_LEVEL)).isBetween(1, ProjectileStore.MAX_PIERCE));
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Спорядження
+    // ------------------------------------------------------------------------------------
+
+    /** Покупка — це інший стиль, а не сила: шкода в секунду по одній цілі не більша за звичайну на чверть. */
+    @Test
+    void boughtWeaponsAreNotMuchStrongerThanBasicOnes() {
+        for (Gear gear : Gear.values()) {
+            if (gear.isAmulet()) {
+                continue;
+            }
+            WeaponStats basic = WeaponStats.of(Loadout.basic(gear.hero));
+            WeaponStats bought = WeaponStats.of(new Loadout(gear.hero, gear, null));
+            assertThat(bought).as(gear.name()).isNotEqualTo(basic);
+            assertThat(damagePerSecond(bought)).as(gear.name()).isLessThanOrEqualTo(damagePerSecond(basic) * 1.25f);
         }
+    }
+
+    private static float damagePerSecond(WeaponStats stats) {
+        return stats.damage() * stats.shots() / stats.cooldownSeconds();
+    }
+
+    @Test
+    void spearReachesFartherButOnlyStraightAhead() {
+        world.addPlayer(0, new Loadout(Hero.KNIGHT, Gear.SPEAR, null), 0, 0);
+        int far = world.enemies().spawn(EnemyArchetype.BRUTE, 4, 0, 0);
+        int aside = world.enemies().spawn(EnemyArchetype.BRUTE, 1.5f, 1.8f, 0);
+
+        world.step(FIRE_EAST);
+
+        assertThat(world.enemies().hp[far]).isLessThan(EnemyArchetype.BRUTE.baseHp);
+        assertThat(world.enemies().hp[aside]).isEqualTo(EnemyArchetype.BRUTE.baseHp);
+    }
+
+    @Test
+    void tripleBowShootsThreeArrowsAtOnce() {
+        world.addPlayer(0, new Loadout(Hero.ARCHER, Gear.TRIPLE_BOW, null), 0, 0);
+        world.step(FIRE_EAST);
+        assertThat(world.projectiles().count()).isEqualTo(3);
+        assertThat(world.projectiles().dirY[0]).isNegative();
+        assertThat(world.projectiles().dirY[1]).isCloseTo(0, within(1e-5f));
+        assertThat(world.projectiles().dirY[2]).isPositive();
+    }
+
+    @Test
+    void stormStaffBurnsEveryoneOnTheWay() {
+        for (boolean lagCompensation : new boolean[] {false, true}) {
+            World w = new World(SIMULATION, NO_SPAWNING, RULES, 1, listener, lagCompensation);
+            w.addPlayer(0, new Loadout(Hero.MAGE, Gear.STORM_STAFF, null), 0, 0);
+            int first = w.enemies().spawn(EnemyArchetype.BRUTE, 4, 0, 0);
+            int second = w.enemies().spawn(EnemyArchetype.BRUTE, 7, 0, 0);
+            int tooFar = w.enemies().spawn(EnemyArchetype.BRUTE, 13, 0, 0);
+            w.step(IDLE);
+
+            w.step(new InputCommand[] {new InputCommand(0, 0, 0, InputCommand.FIRE, w.tick()), null, null, null});
+
+            assertThat(w.enemies().hp[first]).isLessThan(EnemyArchetype.BRUTE.baseHp);
+            assertThat(w.enemies().hp[second]).isLessThan(EnemyArchetype.BRUTE.baseHp);
+            assertThat(w.enemies().hp[tooFar]).isEqualTo(EnemyArchetype.BRUTE.baseHp);
+        }
+    }
+
+    @Test
+    void amuletsGiveSmallPermanentBonuses() {
+        PlayerEntity basic = wearing(null);
+        assertThat(wearing(Gear.GUARDIAN_AMULET).maxHp()).isGreaterThan(basic.maxHp())
+                .isLessThanOrEqualTo(Math.round(basic.maxHp() * 1.25f));
+        assertThat(wearing(Gear.GUARDIAN_AMULET).hp).isEqualTo(wearing(Gear.GUARDIAN_AMULET).maxHp());
+        assertThat(wearing(Gear.WIND_AMULET).moveSpeed()).isGreaterThan(basic.moveSpeed());
+        assertThat(wearing(Gear.MAGNET_AMULET).pickupRadius()).isGreaterThan(basic.pickupRadius());
+        assertThat(Stream.of(Gear.values()).filter(Gear::isAmulet).map(g -> wearing(g).might()))
+                .containsOnly(basic.might());
+    }
+
+    private static PlayerEntity wearing(Gear amulet) {
+        return new PlayerEntity(0, new Loadout(Hero.KNIGHT, null, amulet), 0, 0);
+    }
+
+    @Test
+    void medicRevivesTwiceAsFast() {
+        assertThat(ticksToRevive(null)).isEqualTo(90);
+        assertThat(ticksToRevive(Gear.MEDIC_AMULET)).isEqualTo(45);
+    }
+
+    private static int ticksToRevive(Gear amulet) {
+        World w = new World(SIMULATION, NO_SPAWNING, RULES, 1, new RecordingListener());
+        PlayerEntity downed = w.addPlayer(0, 0, 0);
+        w.addPlayer(1, new Loadout(Hero.KNIGHT, null, amulet), 1, 0);
+        downed.hp = 0;
+        downed.state = PlayerState.STATE_DOWNED;
+        downed.downedUntilTick = Integer.MAX_VALUE;
+        int ticks = 0;
+        while (!downed.isAlive() && ticks < 1000) {
+            w.step(IDLE);
+            ticks++;
+        }
+        return ticks;
+    }
+
+    @Test
+    void dragonHeartHealsWhenNextWaveBegins() {
+        World w = new World(SIMULATION, new ServerConfig.Spawning(SpawnMode.WAVES, 0, 0, 0, 1), RULES, 1, listener);
+        PlayerEntity wearer = w.addPlayer(0, new Loadout(Hero.KNIGHT, null, Gear.DRAGON_HEART), 0, 0);
+        PlayerEntity other = w.addPlayer(1, Hero.KNIGHT, 5, 0);
+        w.step(IDLE);
+        wearer.hp = other.hp = 50;
+
+        while (w.wave() < 2) {
+            w.step(IDLE);
+        }
+
+        assertThat(wearer.hp).isEqualTo(50 + Math.round(wearer.maxHp() * 0.25f));
+        assertThat(other.hp).isEqualTo(50);
     }
 
     @Test
@@ -578,7 +698,7 @@ class WorldTest {
 
         assertThat(listener.opened).hasSize(1);
         assertThat(listener.opened.getFirst().spot()).isEqualTo(spot);
-        assertThat(w.chestGold()).isEqualTo(listener.opened.getFirst().gold()).isPositive();
+        assertThat(w.results(Outcome.DEFEAT, 1).chestGold()).isEqualTo(listener.opened.getFirst().gold()).isPositive();
         assertThat(listener.opened.getFirst().bonus()).as("nobody needs healing").isNotEqualTo(ChestBonus.HEAL);
         assertThat(w.chestMask() >> spot & 1).isZero();
         assertThat(player.isAlive()).isTrue();

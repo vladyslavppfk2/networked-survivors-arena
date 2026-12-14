@@ -30,7 +30,7 @@ class HttpMatchReporterTest {
     private static final UUID MATCH = new UUID(1, 1);
     private static final List<UUID> ROSTER = List.of(new UUID(0, 1), new UUID(0, 2));
     /** Перший з ростера так і не зайшов, тож у результаті лише другий. */
-    private static final MatchEnd RESULT = new MatchEnd(Outcome.DEFEAT, 2, 61_000, 7, 12,
+    private static final MatchEnd RESULT = new MatchEnd(Outcome.DEFEAT, 2, 61_000, 7, 12, 85,
             List.of(new PlayerResult(1, 7, 900, 100, 30, 3, 60_000, FinalStatus.DIED)));
 
     private record Call(String path, String authorization, String body) {
@@ -75,7 +75,7 @@ class HttpMatchReporterTest {
         assertThat(calls).allSatisfy(c -> assertThat(c.authorization()).isEqualTo("Bearer secret"));
         assertThat(resultCalls().getFirst().body()).isEqualTo("""
                 {"outcome":"DEFEAT","wavesReached":2,"durationMs":61000,"totalEnemiesKilled":7,\
-                "totalEnemiesSpawned":12,"participants":[{"userId":"00000000-0000-0000-0000-000000000002",\
+                "totalEnemiesSpawned":12,"chestGold":85,"participants":[{"userId":"00000000-0000-0000-0000-000000000002",\
                 "kills":7,"damageDealt":900,"damageReceived":100,"experienceGained":30,"survivalTimeMs":60000,\
                 "finalStatus":"DIED"}]}""");
     }

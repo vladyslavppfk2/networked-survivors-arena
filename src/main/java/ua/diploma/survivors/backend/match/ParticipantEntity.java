@@ -36,6 +36,7 @@ class ParticipantEntity {
     private long damageReceived;
     private int experienceGained;
     private long survivalTimeMs;
+    private int goldGained;
     @Enumerated(EnumType.STRING)
     private FinalStatus finalStatus = FinalStatus.UNKNOWN;
 
@@ -58,10 +59,18 @@ class ParticipantEntity {
         finalStatus = report.finalStatus();
     }
 
+    void rewarded(int gold) {
+        goldGained = gold;
+    }
+
     /** Той самий вміст у формі звіту — щоб розпізнати повторно надісланий звіт. */
     ParticipantReport toReport() {
         return new ParticipantReport(userId, kills, damageDealt, damageReceived, experienceGained,
                 survivalTimeMs, finalStatus);
+    }
+
+    int getGoldGained() {
+        return goldGained;
     }
 
     UUID getUserId() {

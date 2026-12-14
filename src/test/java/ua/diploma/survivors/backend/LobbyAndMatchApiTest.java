@@ -14,7 +14,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
 import org.springframework.test.web.servlet.ResultActions;
 import ua.diploma.survivors.backend.match.MatchService;
+import ua.diploma.survivors.protocol.Gear;
 import ua.diploma.survivors.protocol.Hero;
+import ua.diploma.survivors.protocol.Loadout;
 import ua.diploma.survivors.protocol.token.ConnectToken;
 import ua.diploma.survivors.protocol.token.ConnectTokens;
 
@@ -49,6 +51,9 @@ class LobbyAndMatchApiTest extends BackendTestBase {
                 .andExpect(jsonPath("$.members[1].hero").value("KNIGHT"));
         ready(code, host);
         ready(code, guest);
+        giveGold(guest, 800);
+        post("/api/v1/shop/items/SPEAR/buy", guest, null).andExpect(status().isOk());
+        post("/api/v1/shop/loadouts/KNIGHT", guest, "{\"weapon\":\"SPEAR\"}").andExpect(status().isOk());
         post(lobby(code) + "/start", guest, null).andExpect(status().isForbidden());
         post(lobby(code) + "/start", host, null).andExpect(status().isAccepted());
 
@@ -60,8 +65,15 @@ class LobbyAndMatchApiTest extends BackendTestBase {
         assertThat(token.userId()).isEqualTo(guest.id());
         assertThat(token.displayName()).isEqualTo("Гравець");
         assertThat(token.roster()).containsExactly(host.id(), guest.id());
-        assertThat(token.hero()).isEqualTo(Hero.KNIGHT);
+        Loadout spearman = new Loadout(Hero.KNIGHT, Gear.SPEAR, null);
+        assertThat(token.loadout()).isEqualTo(spearman);
         UUID matchId = token.matchId();
+
+        // Переодягнувся посеред матчу — новий квиток усе одно зі старим спорядженням.
+        post("/api/v1/shop/loadouts/KNIGHT", guest, "{}").andExpect(status().isOk());
+        assertThat(ConnectTokens.verify(
+                Base64.getDecoder().decode(read(get(lobby(code), guest), "$.matchTicket.connectToken")),
+                TOKEN_KEYS.getPublic(), System.currentTimeMillis()).loadout()).isEqualTo(spearman);
 
         // Матч іде — героя вже не змінити.
         post(lobby(code) + "/hero", guest, "{\"hero\":\"MAGE\"}").andExpect(status().isConflict());
@@ -79,6 +91,10 @@ class LobbyAndMatchApiTest extends BackendTestBase {
         get("/api/v1/profiles/me", host)
                 .andExpect(jsonPath("$.experience").value(320))
                 .andExpect(jsonPath("$.level").value(3));
+        // 3 хвилі × 10 + 50 вбитих / 10 + перемога 100 + сундуки 85 — обом однаково і один раз.
+        for (Player player : new Player[] {host, guest}) {
+            get("/api/v1/shop", player).andExpect(jsonPath("$.gold").value(220));
+        }
         get("/api/v1/players/" + host.id() + "/stats", guest)
                 .andExpect(jsonPath("$.matchesPlayed").value(1))
                 .andExpect(jsonPath("$.matchesWon").value(1))
@@ -93,6 +109,7 @@ class LobbyAndMatchApiTest extends BackendTestBase {
                 .andExpect(jsonPath("$.status").value("FINISHED"))
                 .andExpect(jsonPath("$.result.totalEnemiesKilled").value(50))
                 .andExpect(jsonPath("$.participants[?(@.hero == 'KNIGHT')].kills").value(20))
+                .andExpect(jsonPath("$.participants[0].goldGained").value(220))
                 .andExpect(jsonPath("$.participants.length()").value(2));
 
         // Лобі знову відкрите — можна грати ще раз тим самим складом.
@@ -149,6 +166,7 @@ class LobbyAndMatchApiTest extends BackendTestBase {
 
         postInternal(internal(matchId) + "/result", """
                 {"outcome":"ABORTED","wavesReached":0,"durationMs":0,"totalEnemiesKilled":0,"totalEnemiesSpawned":0,
+                 "chestGold":0,
                  "participants":[{"userId":"%s","kills":0,"damageDealt":0,"damageReceived":0,"experienceGained":40,
                                   "survivalTimeMs":0,"finalStatus":"DISCONNECTED"}]}""".formatted(player.id()))
                 .andExpect(status().isOk());
@@ -290,7 +308,7 @@ class LobbyAndMatchApiTest extends BackendTestBase {
     private static String report(String outcome, long durationMs, int killed, int spawned, String... participants) {
         return """
                 {"outcome":"%s","wavesReached":3,"durationMs":%d,"totalEnemiesKilled":%d,"totalEnemiesSpawned":%d,
-                 "participants":[%s]}"""
+                 "chestGold":85,"participants":[%s]}"""
                 .formatted(outcome, durationMs, killed, spawned, String.join(",", List.of(participants)));
     }
 }

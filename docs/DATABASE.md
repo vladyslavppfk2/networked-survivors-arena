@@ -20,6 +20,11 @@ erDiagram
     users ||--|| player_stats : has
     users ||--o{ refresh_tokens : owns
     users ||--o{ player_unlocks : unlocked
+    users ||--o{ player_items : bought
+    users ||--o{ player_loadouts : "wears (per hero)"
+    player_items ||--o{ player_loadouts : "weapon, amulet"
+    users ||--o{ gold_transactions : "earned and spent"
+    matches ||--o{ gold_transactions : rewards
     unlockables ||--o{ player_unlocks : "is unlocked by"
     matches ||--o{ match_participants : includes
     users ||--o{ match_participants : plays
@@ -38,6 +43,7 @@ erDiagram
         varchar display_name
         bigint experience
         int level
+        bigint gold
         timestamptz updated_at
     }
     player_stats {
@@ -84,6 +90,7 @@ erDiagram
         bigint damage_dealt
         bigint damage_received
         int experience_gained
+        int gold_gained
         bigint survival_time_ms
         varchar final_status
     }
@@ -94,6 +101,26 @@ erDiagram
         int total_enemies_killed
         int total_enemies_spawned
         bigint total_duration_ms
+        int chest_gold
+    }
+    player_items {
+        uuid user_id PK,FK
+        varchar item PK
+        timestamptz bought_at
+    }
+    player_loadouts {
+        uuid user_id PK,FK
+        varchar hero PK
+        varchar weapon FK
+        varchar amulet FK
+    }
+    gold_transactions {
+        bigint id PK
+        uuid user_id FK
+        bigint amount
+        uuid match_id FK
+        varchar item
+        timestamptz created_at
     }
 ```
 
@@ -200,6 +227,15 @@ CREATE TABLE match_results (
 
 Учасники вставляються **при створенні матчу** (roster з лобі, нульова статистика) — тому game server не може «додати» стороннього користувача: звіт лише оновлює існуючі рядки.
 
+### Міграція `V3__gold_and_gear.sql`
+
+- `player_profiles.gold` з `CHECK (gold >= 0)` — баланс. `gold_transactions` — журнал: сума рядків гравця завжди дорівнює балансу. `UNIQUE (user_id, match_id)` не дає нарахувати за один матч двічі.
+- `player_items` — куплене. Первинний ключ `(user_id, item)` робить повторну купівлю неможливою.
+- `player_loadouts` — що вдягнено на кожного героя. Зовнішні ключі ведуть на `player_items`, тож одягти чуже не дасть сама база.
+- Каталогу предметів у базі немає: назви, ціни й дія — у коді (`protocol/Gear`, `sim/WeaponStats`), бо змінюються разом із ним.
+
+Купівля — одна транзакція: `INSERT … ON CONFLICT DO NOTHING` у `player_items`, потім `UPDATE … SET gold = gold - ціна WHERE gold >= ціна`. Якщо будь-який крок не змінив жодного рядка, усе відкочується. Це перевірено десятьма одночасними запитами (ShopApiTest).
+
 UUID генеруються в застосунку (UUIDv7 — впорядковані за часом, краще для B-tree індексів).
 
 ## 4. Типові запити та індекси
@@ -217,6 +253,7 @@ UUID генеруються в застосунку (UUIDv7 — впорядко
 2. Валідація (див. [BACKEND_API.md](BACKEND_API.md) §5).
 3. `UPDATE match_participants` для кожного учасника; `INSERT match_results`; `UPDATE matches SET status='FINISHED', …`.
 4. `UPDATE player_profiles` (досвід, рівень), `UPDATE player_stats`, `INSERT player_unlocks … ON CONFLICT DO NOTHING` для нових розблокувань.
+5. Золото кожному учаснику: `match_participants.gold_gained`, рядок у `gold_transactions`, `UPDATE player_profiles SET gold = gold + ?`.
 
 Усе — одна транзакція рівня `READ COMMITTED` з блокуванням рядка матчу.
 

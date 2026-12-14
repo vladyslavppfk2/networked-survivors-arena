@@ -1,6 +1,8 @@
 package ua.diploma.survivors.game.sim;
 
+import ua.diploma.survivors.protocol.Gear;
 import ua.diploma.survivors.protocol.Hero;
+import ua.diploma.survivors.protocol.Loadout;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.PlayerState;
 
 /**
@@ -23,7 +25,10 @@ public final class PlayerEntity {
     /** Id сутностей 1..4 зарезервовані за гравцями. */
     public final int entityId;
     public final Hero hero;
+    public final Loadout loadout;
     public final HeroStats stats;
+    /** Числа кожної зброї за {@link Weapon#ordinal()}: основна залежить від покупки, решта — звичайна. */
+    private final WeaponStats[] weaponStats = new WeaponStats[Weapon.values().length];
     public float posX;
     public float posY;
     public float velX;
@@ -63,15 +68,19 @@ public final class PlayerEntity {
     public int survivalTicks;
 
     public PlayerEntity(int clientIndex, float spawnX, float spawnY) {
-        this(clientIndex, Hero.DEFAULT, spawnX, spawnY);
+        this(clientIndex, Loadout.basic(Hero.DEFAULT), spawnX, spawnY);
     }
 
-    public PlayerEntity(int clientIndex, Hero hero, float spawnX, float spawnY) {
+    public PlayerEntity(int clientIndex, Loadout loadout, float spawnX, float spawnY) {
         this.clientIndex = clientIndex;
         this.entityId = clientIndex + 1;
-        this.hero = hero;
+        this.loadout = loadout;
+        this.hero = loadout.hero();
         this.stats = HeroStats.of(hero);
-        this.hp = stats.maxHp();
+        for (Weapon weapon : Weapon.values()) {
+            weaponStats[weapon.ordinal()] = weapon == stats.weapon() ? WeaponStats.of(loadout) : WeaponStats.of(weapon);
+        }
+        this.hp = maxHp();
         this.posX = spawnX;
         this.posY = spawnY;
         upgradeLevels[Upgrade.forWeapon(stats.weapon()).ordinal()] = 1; // основна зброя є одразу
@@ -89,13 +98,26 @@ public final class PlayerEntity {
         return upgradeLevels[Upgrade.forWeapon(weapon).ordinal()];
     }
 
+    public WeaponStats weaponStats(Weapon weapon) {
+        return weaponStats[weapon.ordinal()];
+    }
+
+    public boolean wears(Gear amulet) {
+        return loadout.amulet() == amulet;
+    }
+
     public int maxHp() {
-        return stats.maxHp() + 20 * upgradeLevel(Upgrade.MAX_HP);
+        return Math.round(stats.maxHp() * (wears(Gear.GUARDIAN_AMULET) ? 1.15f : 1f)) + 20 * upgradeLevel(Upgrade.MAX_HP);
     }
 
     /** Швидкість руху, м/с. <b>Множник апгрейду має збігатися з C#</b> — від нього залежить prediction. */
     public float moveSpeed() {
-        return stats.moveSpeed() * (1 + 0.08f * upgradeLevel(Upgrade.MOVE_SPEED));
+        return baseMoveSpeed() * (1 + 0.08f * upgradeLevel(Upgrade.MOVE_SPEED));
+    }
+
+    /** Швидкість без апгрейдів. Її сервер надсилає клієнтові числом, тож про амулет клієнт знати не мусить. */
+    public float baseMoveSpeed() {
+        return stats.moveSpeed() * (wears(Gear.WIND_AMULET) ? 1.05f : 1f);
     }
 
     /** Чи можна запропонувати апгрейд: не на максимумі і це не основна зброя іншого героя. */
@@ -113,7 +135,7 @@ public final class PlayerEntity {
     }
 
     public float pickupRadius() {
-        return BASE_PICKUP_RADIUS + 0.75f * upgradeLevel(Upgrade.MAGNET);
+        return BASE_PICKUP_RADIUS + (wears(Gear.MAGNET_AMULET) ? 1f : 0f) + 0.75f * upgradeLevel(Upgrade.MAGNET);
     }
 
     /** Досвід до наступного рівня: 5, 10, 15… — рівні приходять часто на початку і рідше згодом. */

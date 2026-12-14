@@ -77,6 +77,7 @@ stateDiagram-v2
 | `userId` | UUID (16 Б) |
 | `displayName` | u8 len + UTF-8 (≤ 32 Б) |
 | `hero` | u8: `0 KNIGHT, 1 ARCHER, 2 MAGE, 3 DWARF` — обраний у лобі, під підписом |
+| `weapon`, `amulet` | u8, u8: коди предметів (`Gear`), `0` — нічого; зафіксовані на старті матчу |
 | `rosterCount` | u8, далі `rosterCount × UUID` |
 | `issuedAt`, `expiresAt` | i64 epoch ms |
 | `nonce` | 16 Б |
@@ -248,7 +249,7 @@ RELIABLE payload:
 | Код | Повідомлення | Напрям | Вміст |
 |---|---|---|---|
 | `0x01` | `MATCH_STATE` | S→C | `phase` (lobby/countdown/running/ended), `phaseStartTick` |
-| `0x02` | `PLAYER_JOINED` / `0x03` `PLAYER_LEFT` | S→C | `PLAYER_JOINED`: `clientIndex u8, hero u8, moveSpeed f32, displayName` — про кожного гравця, зокрема й про самого отримувача; одразу за ним ідуть `UPGRADE_APPLIED` з уже взятими рівнями. `PLAYER_LEFT`: `clientIndex, reason` |
+| `0x02` | `PLAYER_JOINED` / `0x03` `PLAYER_LEFT` | S→C | `PLAYER_JOINED`: `clientIndex u8, hero u8, weapon u8, amulet u8, moveSpeed f32, weaponCooldown f32, weaponReach f32, weaponHalfArc f32, displayName` — про кожного гравця, зокрема й про самого отримувача; одразу за ним ідуть `UPGRADE_APPLIED` з уже взятими рівнями. `PLAYER_LEFT`: `clientIndex, reason` |
 | `0x04` | `WAVE_STARTED` | S→C | `waveNumber`, `startTick` |
 | `0x05` | `LEVEL_UP_OFFER` | S→C | `offerId`, 3 × `upgradeId u16` |
 | `0x06` | `UPGRADE_APPLIED` | S→C | `clientIndex`, `upgradeId`, `newLevel` |
@@ -332,7 +333,7 @@ RELIABLE payload:
 | `LEVEL_UP_OFFER` | `offerId u16, upgradeId u16 × 3` (`offerId` ≠ 0, наскрізний у матчі) |
 | `UPGRADE_APPLIED` | `clientIndex u8, upgradeId u16, newLevel u8` |
 | `UPGRADE_CHOICE` | `offerId u16, choiceIndex u8` (0..2); застарілий `offerId` сервер ігнорує |
-| `MATCH_END` | `outcome u8` (0 victory, 1 defeat, 2 aborted), `wavesReached u16, durationMillis u64, totalEnemiesKilled u32, totalEnemiesSpawned u32, playerCount u8`, далі на гравця: `clientIndex u8, kills u32, damageDealt u64, damageReceived u64, experienceGained u32, level u8, survivalTimeMillis u64, finalStatus u8` (0 survived, 1 died, 2 disconnected, 3 unknown) |
+| `MATCH_END` | `outcome u8` (0 victory, 1 defeat, 2 aborted), `wavesReached u16, durationMillis u64, totalEnemiesKilled u32, totalEnemiesSpawned u32, chestGold u32, playerCount u8`, далі на гравця: `clientIndex u8, kills u32, damageDealt u64, damageReceived u64, experienceGained u32, level u8, survivalTimeMillis u64, finalStatus u8` (0 survived, 1 died, 2 disconnected, 3 unknown) |
 
 - **Ідентифікатори апгрейдів:** зброя `1 BOLT, 2 LASER, 3 NOVA, 4 AURA, 5 SWORD, 6 AXE`; пасивні `16 MAX_HP, 17 MOVE_SPEED, 18 MIGHT, 19 HASTE, 20 MAGNET` (до 5 рівнів); `32 HEAL` (+30 HP, без обмежень — ним заповнюється пропозиція, коли все інше на максимумі).
 - **Порядок повідомлень при підключенні/перепідключенні:** `MATCH_STATE` → `WAVE_STARTED` поточної хвилі (якщо бій уже йде) → відкрита `LEVEL_UP_OFFER` гравця (якщо є) → `MATCH_END` (якщо матч уже скінчився).
@@ -369,3 +370,10 @@ RELIABLE payload:
 - Номер місця сундука — порядок літер `C` у файлі карти: рядки згори вниз, у рядку зліва направо.
 - `CHESTS` приходить під час підключення і щоразу, коли набір сундуків змінився.
 - `PROJECTILE_DESPAWN.reason = 3` — снаряд влучив у стіну.
+
+### Версія 4: спорядження
+
+- У квитку після `hero` ідуть `weapon` і `amulet`. Предмет, який не підходить герою, робить квиток недійсним.
+- `PLAYER_JOINED` несе темп, дальність і половину дуги основної зброї вже з урахуванням покупки. Клієнт малює за ними власний змах одразу; сам удар рахує сервер. Дуга `0` — зброя не ближнього бою.
+- Промінь посоха бурі б'є всіх на шляху: на один `HITSCAN` припадає кілька `HIT`.
+- У `MATCH_END` з'явилося `chestGold` — золото, зібране командою із сундуків. Остаточну суму нарахування рахує backend.

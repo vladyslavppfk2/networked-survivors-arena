@@ -10,7 +10,7 @@ public final class ProtocolConstants {
     public static final int PROTOCOL_ID = 0x5341;
 
     /** Має збігатися з shared-protocol/PROTOCOL_VERSION. */
-    public static final int PROTOCOL_VERSION = 3;
+    public static final int PROTOCOL_VERSION = 4;
 
     /** Максимальний розмір UDP-датаграми разом із заголовком. */
     public static final int MAX_PACKET_SIZE = 1200;

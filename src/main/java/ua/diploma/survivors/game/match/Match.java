@@ -20,6 +20,7 @@ import ua.diploma.survivors.game.replication.ClientReplicator;
 import ua.diploma.survivors.game.sim.GameMap;
 import ua.diploma.survivors.game.sim.PlayerEntity;
 import ua.diploma.survivors.game.sim.Upgrade;
+import ua.diploma.survivors.game.sim.WeaponStats;
 import ua.diploma.survivors.game.sim.World;
 import ua.diploma.survivors.game.sim.WorldListener;
 import ua.diploma.survivors.protocol.PacketType;
@@ -479,7 +480,7 @@ public final class Match {
         session.replicator = new ClientReplicator(config.replication(), config.simulation().enemyCapacity(),
                 config.simulation().projectileCapacity(), config.simulation().pickupCapacity());
         sessions[slot] = session;
-        PlayerEntity player = world.addPlayer(slot, token.hero(), spawnX(slot), spawnY(slot));
+        PlayerEntity player = world.addPlayer(slot, token.loadout(), spawnX(slot), spawnY(slot));
         if (!anyoneJoined) {
             anyoneJoined = true;
             firstJoinTick = world.tick();
@@ -519,8 +520,10 @@ public final class Match {
      */
     private void introduce(ClientSession who, ClientSession to) {
         PlayerEntity player = world.player(who.clientIndex);
+        WeaponStats weapon = player.weaponStats(player.stats.weapon());
         enqueueReliable(to, ReliableMessageType.PLAYER_JOINED,
-                new PlayerJoined(who.clientIndex, player.hero, player.stats.moveSpeed(), who.displayName).encode());
+                new PlayerJoined(who.clientIndex, player.loadout, player.baseMoveSpeed(), weapon.cooldownSeconds(),
+                        weapon.reach(), weapon.halfArc(), who.displayName).encode());
         for (Upgrade upgrade : Upgrade.values()) {
             int level = player.upgradeLevel(upgrade);
             if (level > 0) {

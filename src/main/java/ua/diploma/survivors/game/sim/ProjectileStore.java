@@ -8,7 +8,7 @@ package ua.diploma.survivors.game.sim;
 public final class ProjectileStore {
 
     /** Найбільше пробивання серед усієї зброї на максимальному рівні. */
-    static final int MAX_PIERCE = 8;
+    static final int MAX_PIERCE = 10;
 
     public final float[] posX;
     public final float[] posY;
@@ -51,7 +51,7 @@ public final class ProjectileStore {
     }
 
     /** @return слот снаряда або −1, якщо ліміт вичерпано (тоді постріл просто не відбувається) */
-    public int spawn(Weapon weapon, int level, float damageValue, int ownerIndex, float x, float y, float angle,
+    public int spawn(Weapon weapon, float reach, int pierce, float damageValue, int ownerIndex, float x, float y, float angle,
                      int tick, int tickRate) {
         int i = slots.allocate(tick);
         if (i < 0) {
@@ -62,11 +62,11 @@ public final class ProjectileStore {
         dirX[i] = (float) Math.cos(angle);
         dirY[i] = (float) Math.sin(angle);
         heading[i] = angle;
-        expireTick[i] = tick + Math.max(1, Math.round(weapon.reach / weapon.projectileSpeed * tickRate));
+        expireTick[i] = tick + Math.max(1, Math.round(reach / weapon.projectileSpeed * tickRate));
         damage[i] = damageValue;
         owner[i] = (byte) ownerIndex;
         archetype[i] = (byte) weapon.projectileArchetype;
-        hitsLeft[i] = weapon.pierce(level);
+        hitsLeft[i] = pierce;
         hitCount[i] = 0;
         alive[i] = true;
         return i;

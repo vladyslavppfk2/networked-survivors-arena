@@ -125,6 +125,12 @@ public abstract class BackendTestBase {
         return new Player(id, username, read(login, "$.accessToken"), read(login, "$.refreshToken"));
     }
 
+    /** Золото «з минулих матчів», разом із рядком журналу — як при справжній нагороді. */
+    protected void giveGold(Player player, int amount) {
+        jdbc.update("insert into gold_transactions (user_id, amount) values (?, ?)", player.id(), amount);
+        jdbc.update("update player_profiles set gold = gold + ? where user_id = ?", amount, player.id());
+    }
+
     protected ResultActions login(String login, String password) throws Exception {
         return post("/api/v1/auth/login", null, """
                 {"login":"%s","password":"%s"}""".formatted(login, password));

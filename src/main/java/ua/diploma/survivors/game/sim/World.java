@@ -4,7 +4,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.SplittableRandom;
 import ua.diploma.survivors.game.ServerConfig;
+import ua.diploma.survivors.protocol.Gear;
 import ua.diploma.survivors.protocol.Hero;
+import ua.diploma.survivors.protocol.Loadout;
 import ua.diploma.survivors.protocol.message.GameEvent;
 import ua.diploma.survivors.protocol.message.GameplayMessages.ChestBonus;
 import ua.diploma.survivors.protocol.message.GameplayMessages.ChestOpened;
@@ -70,6 +72,11 @@ public final class World {
     private static final float REVIVE_INVULNERABILITY_SECONDS = 2f;
     private static final int HEAL_AMOUNT = 30;
     private static final int MAX_HP_BONUS_HEAL = 20;
+
+    /** Скільки здоров'я повертає «Серце дракона» на початку хвилі. */
+    private static final float DRAGON_HEART_HEAL = 0.25f;
+    /** Кут між стрілами, що вилітають разом. */
+    private static final float VOLLEY_SPREAD = (float) Math.toRadians(8);
 
     private static final float FLOW_REBUILD_SECONDS = 0.2f;
     /** Далі за це не перевіряємо, чи видно гравця напряму: обхід стін підкаже не гірше. */
@@ -182,16 +189,20 @@ public final class World {
         return addPlayer(slot, Hero.DEFAULT, x, y);
     }
 
+    public PlayerEntity addPlayer(int slot, Hero hero, float x, float y) {
+        return addPlayer(slot, Loadout.basic(hero), x, y);
+    }
+
     /**
      * Додає гравця. Якщо він уже грав у цьому матчі й вийшов — повертає йому того самого персонажа
-     * з усіма апгрейдами (і тим самим героєм: серед матчу його не змінюють).
+     * з усіма апгрейдами (і тим самим героєм та спорядженням: серед матчу їх не змінюють).
      */
-    public PlayerEntity addPlayer(int slot, Hero hero, float x, float y) {
+    public PlayerEntity addPlayer(int slot, Loadout loadout, float x, float y) {
         if (departed[slot] != null) {
             players[slot] = departed[slot];
             departed[slot] = null;
         } else if (players[slot] == null) {
-            players[slot] = new PlayerEntity(slot, hero, x, y);
+            players[slot] = new PlayerEntity(slot, loadout, x, y);
         }
         return players[slot];
     }
@@ -237,6 +248,7 @@ public final class World {
         if (waves.update(runningTicks)) {
             listener.onWaveStarted(waves.wave());
             respawnFallenPlayers();
+            healDragonHearts();
             if (chests.refill(players, random)) {
                 listener.onChestsChanged(chests.mask());
             }
@@ -292,8 +304,9 @@ public final class World {
             if (player == null || player.state != PlayerState.STATE_DOWNED) {
                 continue;
             }
-            if (hasAliveAllyNearby(player)) {
-                player.reviveProgressTicks++;
+            int help = helpFromAllies(player);
+            if (help > 0) {
+                player.reviveProgressTicks += help;
             } else if (player.reviveProgressTicks > 0) {
                 player.reviveProgressTicks--;
             }
@@ -307,17 +320,19 @@ public final class World {
         }
     }
 
-    private boolean hasAliveAllyNearby(PlayerEntity downed) {
+    /** 0 — поруч нікого, 1 — звичайна допомога, 2 — допомагає гравець з амулетом медика. */
+    private int helpFromAllies(PlayerEntity downed) {
+        int help = 0;
         for (PlayerEntity other : players) {
             if (other != null && other != downed && other.isAlive()) {
                 float dx = other.posX - downed.posX;
                 float dy = other.posY - downed.posY;
                 if (dx * dx + dy * dy <= REVIVE_RADIUS * REVIVE_RADIUS) {
-                    return true;
+                    help = Math.max(help, other.wears(Gear.MEDIC_AMULET) ? 2 : 1);
                 }
             }
         }
-        return false;
+        return help;
     }
 
     /** На початку хвилі загиблі повертаються поруч із кимось живим. */
@@ -338,6 +353,18 @@ public final class World {
             player.posY = anchor.posY;
             revive(player, RESPAWN_HP_FRACTION);
         }
+    }
+
+    private void healDragonHearts() {
+        for (PlayerEntity player : players) {
+            if (player != null && player.isAlive() && player.wears(Gear.DRAGON_HEART)) {
+                heal(player, DRAGON_HEART_HEAL);
+            }
+        }
+    }
+
+    private static void heal(PlayerEntity player, float maxHpFraction) {
+        player.hp = Math.min(player.maxHp(), player.hp + Math.round(player.maxHp() * maxHpFraction));
     }
 
     private void revive(PlayerEntity player, float hpFraction) {
@@ -392,18 +419,26 @@ public final class World {
                 case AURA -> pulseAura(player, weapon, level);
             };
             if (fired) {
-                int cooldown = Math.max(1, Math.round(weapon.cooldownSeconds * player.cooldownFactor() * tickRate));
+                int cooldown = Math.max(1, Math.round(player.weaponStats(weapon).cooldownSeconds()
+                        * player.cooldownFactor() * tickRate));
                 player.nextFireTick[weapon.ordinal()] = tick + cooldown;
             }
         }
     }
 
     private boolean shoot(PlayerEntity player, Weapon weapon, int level, int aimAngle) {
-        float angle = InputCommand.aimToRadians(aimAngle);
-        // Снаряд з'являється на краю «тіла» гравця, а не в центрі — так виглядає природніше.
-        float x = player.posX + (float) Math.cos(angle) * PlayerEntity.RADIUS;
-        float y = player.posY + (float) Math.sin(angle) * PlayerEntity.RADIUS;
-        return spawnProjectile(weapon, level, weapon.damageAt(level, might(player)), player, x, y, angle) >= 0;
+        WeaponStats stats = player.weaponStats(weapon);
+        float damage = stats.damageAt(level, might(player));
+        boolean fired = false;
+        for (int k = 0; k < stats.shots(); k++) {
+            // Кілька стріл летять віялом, симетрично до прицілу.
+            float angle = InputCommand.aimToRadians(aimAngle) + (k - (stats.shots() - 1) / 2f) * VOLLEY_SPREAD;
+            // Снаряд з'являється на краю «тіла» гравця, а не в центрі — так виглядає природніше.
+            float x = player.posX + (float) Math.cos(angle) * PlayerEntity.RADIUS;
+            float y = player.posY + (float) Math.sin(angle) * PlayerEntity.RADIUS;
+            fired |= spawnProjectile(weapon, level, damage, player, x, y, angle) >= 0;
+        }
+        return fired;
     }
 
     /**
@@ -420,7 +455,8 @@ public final class World {
         float snappedAngle = Quantization.dequantizeAngle(direction, InputCommand.AIM_BITS);
         float originX = Quantization.snapPosition(x);
         float originY = Quantization.snapPosition(y);
-        int slot = projectiles.spawn(weapon, level, damage, owner.clientIndex, originX, originY, snappedAngle,
+        WeaponStats stats = owner.weaponStats(weapon);
+        int slot = projectiles.spawn(weapon, stats.reach(), stats.pierceAt(level), damage, owner.clientIndex, originX, originY, snappedAngle,
                 tick, tickRate);
         if (slot >= 0) {
             // Снаряд ще встигне пролетіти один крок у цьому ж тіці, тож «у точці origin» він був
@@ -444,20 +480,31 @@ public final class World {
      * промінь перевіряється по позиціях ворогів на тік {@code viewTick}, який бачив стрілець
      * (але не далі за {@link #MAX_REWIND_SECONDS} у минуле), а шкоди зазнає поточний ворог —
      * якщо він ще живий і це той самий ворог (те саме покоління слота).
+     *
+     * <p>Промінь, що пробиває, б'є всіх до стіни.
      */
     private boolean fireLaser(PlayerEntity player, Weapon weapon, int level, int aimAngle, int viewTick) {
         float angle = InputCommand.aimToRadians(aimAngle);
         float dirX = (float) Math.cos(angle);
         float dirY = (float) Math.sin(angle);
-        float damage = weapon.damageAt(level, might(player));
+        WeaponStats stats = player.weaponStats(weapon);
+        float damage = stats.damageAt(level, might(player));
+        float reach = map.raycast(player.posX, player.posY, dirX, dirY, stats.reach());
         int rewindTick = rewindTick(viewTick);
+        if (stats.pierceAt(level) > 1) {
+            if (rewindTick >= 0) {
+                compensatedShots++;
+            }
+            burnThrough(player, weapon, damage, dirX, dirY, reach, rewindTick);
+            events.add(new GameEvent.Hitscan(player.clientIndex, aimAngle, reach));
+            return true;
+        }
         if (rewindTick >= 0) {
             compensatedShots++;
-            float beam = fireLaserInPast(player, weapon, damage, dirX, dirY, rewindTick);
+            float beam = fireLaserInPast(player, weapon, damage, dirX, dirY, reach, rewindTick);
             events.add(new GameEvent.Hitscan(player.clientIndex, aimAngle, beam));
             return true;
         }
-        float reach = map.raycast(player.posX, player.posY, dirX, dirY, weapon.reach);
         float beam = reach;
         for (float start = 0; start < reach; start += HITSCAN_CHUNK) {
             float length = Math.min(HITSCAN_CHUNK, reach - start);
@@ -497,10 +544,9 @@ public final class World {
      * перебір; лазер стріляє раз на 0,6 с, і навіть 1000 ворогів — це мікросекунди.
      */
     private float fireLaserInPast(PlayerEntity player, Weapon weapon, float damage, float dirX, float dirY,
-                                  int rewindTick) {
+                                  float reach, int rewindTick) {
         int best = -1;
         float bestAlong = Float.MAX_VALUE;
-        float reach = map.raycast(player.posX, player.posY, dirX, dirY, weapon.reach);
         for (int j = 0; j < history.count(rewindTick); j++) {
             int generation = history.generation(rewindTick, j);
             if (generation == PositionHistory.EMPTY || !enemies.alive[j] || enemies.generation(j) != generation) {
@@ -525,6 +571,26 @@ public final class World {
         return beam;
     }
 
+    /** Шкода кожному ворогу на промені. @param rewindTick на який тік дивитися; −1 — на поточні позиції */
+    private void burnThrough(PlayerEntity player, Weapon weapon, float damage, float dirX, float dirY,
+                             float reach, int rewindTick) {
+        int count = rewindTick >= 0 ? history.count(rewindTick) : enemies.highWater();
+        for (int j = 0; j < count; j++) {
+            if (!enemies.alive[j] || rewindTick >= 0 && history.generation(rewindTick, j) != enemies.generation(j)) {
+                continue;
+            }
+            float cx = (rewindTick >= 0 ? history.posX(rewindTick, j) : enemies.posX[j]) - player.posX;
+            float cy = (rewindTick >= 0 ? history.posY(rewindTick, j) : enemies.posY[j]) - player.posY;
+            float along = Math.max(0f, Math.min(reach, cx * dirX + cy * dirY));
+            float ex = cx - dirX * along;
+            float ey = cy - dirY * along;
+            float hitDistance = HITSCAN_RADIUS + enemies.type(j).radius;
+            if (ex * ex + ey * ey <= hitDistance * hitDistance) {
+                damageEnemy(j, damage, weapon.critChance, player);
+            }
+        }
+    }
+
     /**
      * Змах мечем: шкода всім ворогам у дузі перед гравцем і відкидання від нього.
      *
@@ -532,7 +598,8 @@ public final class World {
      * позиціях, які бачив гравець. Відкидаємо ж від місця, де ворог є зараз.
      */
     private boolean swing(PlayerEntity player, Weapon weapon, int level, int aimAngle, int viewTick) {
-        float damage = weapon.damageAt(level, might(player));
+        WeaponStats stats = player.weaponStats(weapon);
+        float damage = stats.damageAt(level, might(player));
         float aim = InputCommand.aimToRadians(aimAngle);
         int rewindTick = rewindTick(viewTick);
         if (rewindTick >= 0) {
@@ -540,19 +607,19 @@ public final class World {
             for (int j = 0; j < history.count(rewindTick); j++) {
                 int generation = history.generation(rewindTick, j);
                 if (generation != PositionHistory.EMPTY && enemies.alive[j] && enemies.generation(j) == generation
-                        && insideArc(player, aim, weapon.reach, history.posX(rewindTick, j),
+                        && insideArc(player, aim, stats, history.posX(rewindTick, j),
                                 history.posY(rewindTick, j), enemies.type(j).radius)
                         && !behindWall(player, j)) {
-                    strike(player, weapon, damage, j);
+                    strike(player, weapon, stats, damage, j);
                 }
             }
         } else {
-            int n = enemyGrid.query(player.posX, player.posY, weapon.reach + EnemyArchetype.MAX_RADIUS, nearby);
+            int n = enemyGrid.query(player.posX, player.posY, stats.reach() + EnemyArchetype.MAX_RADIUS, nearby);
             for (int k = 0; k < n; k++) {
                 int j = nearby[k];
-                if (enemies.alive[j] && insideArc(player, aim, weapon.reach, enemies.posX[j], enemies.posY[j],
+                if (enemies.alive[j] && insideArc(player, aim, stats, enemies.posX[j], enemies.posY[j],
                         enemies.type(j).radius) && !behindWall(player, j)) {
-                    strike(player, weapon, damage, j);
+                    strike(player, weapon, stats, damage, j);
                 }
             }
         }
@@ -561,18 +628,18 @@ public final class World {
     }
 
     /** Чи зачіпає дуга коло ворога. Досить, щоб вона торкнулася краю, а не центру. */
-    private static boolean insideArc(PlayerEntity player, float aim, float reach, float x, float y, float radius) {
+    private static boolean insideArc(PlayerEntity player, float aim, WeaponStats stats, float x, float y, float radius) {
         float dx = x - player.posX;
         float dy = y - player.posY;
         float distance = (float) Math.sqrt(dx * dx + dy * dy);
-        if (distance > reach + radius) {
+        if (distance > stats.reach() + radius) {
             return false;
         }
         if (distance <= radius) {
             return true; // ворог стоїть просто на гравцеві: напрямок тут уже нічого не означає
         }
         double off = Math.abs(Math.IEEEremainder(Math.atan2(dy, dx) - aim, 2 * Math.PI));
-        return off <= Weapon.MELEE_HALF_ARC + Math.asin(radius / distance);
+        return off <= stats.halfArc() + Math.asin(radius / distance);
     }
 
     /** Меч не б'є крізь стіну. */
@@ -584,12 +651,12 @@ public final class World {
                 && map.raycast(player.posX, player.posY, dx / distance, dy / distance, distance) < distance;
     }
 
-    private void strike(PlayerEntity player, Weapon weapon, float damage, int enemy) {
+    private void strike(PlayerEntity player, Weapon weapon, WeaponStats stats, float damage, int enemy) {
         float dx = enemies.posX[enemy] - player.posX;
         float dy = enemies.posY[enemy] - player.posY;
         float distance = (float) Math.sqrt(dx * dx + dy * dy);
         if (distance > 1e-3f) {
-            float push = Weapon.MELEE_KNOCKBACK
+            float push = stats.knockback()
                     * Math.min(1f, EnemyArchetype.GRUNT.radius / enemies.type(enemy).radius);
             // Присвоюємо, а не додаємо: два лицарі разом не повинні викидати ворога за екран.
             enemies.knockX[enemy] = dx / distance * push;
@@ -602,7 +669,7 @@ public final class World {
     private boolean fireNova(PlayerEntity player, Weapon weapon, int level) {
         int count = weapon.novaCount(level);
         float base = tick * 0.37f;
-        float damage = weapon.damageAt(level, might(player));
+        float damage = player.weaponStats(weapon).damageAt(level, might(player));
         for (int k = 0; k < count; k++) {
             float angle = base + (float) (2 * Math.PI * k / count);
             spawnProjectile(weapon, level, damage, player, player.posX, player.posY, angle);
@@ -613,7 +680,7 @@ public final class World {
     /** Аура б'є всіх ворогів у радіусі. Снарядів немає — лише шкода й події HIT. */
     private boolean pulseAura(PlayerEntity player, Weapon weapon, int level) {
         float radius = weapon.auraRadius(level);
-        float damage = weapon.damageAt(level, might(player));
+        float damage = player.weaponStats(weapon).damageAt(level, might(player));
         int n = enemyGrid.query(player.posX, player.posY, radius + EnemyArchetype.MAX_RADIUS, nearby);
         for (int k = 0; k < n; k++) {
             int j = nearby[k];
@@ -979,7 +1046,7 @@ public final class World {
                 continue;
             }
             if (bonus == ChestBonus.HEAL) {
-                player.hp = Math.min(player.maxHp(), player.hp + Math.round(player.maxHp() * CHEST_HEAL_FRACTION));
+                heal(player, CHEST_HEAL_FRACTION);
             } else {
                 gainExperience(player, 8 + 4 * wave);
             }
@@ -998,10 +1065,6 @@ public final class World {
     /** Які сундуки зараз стоять: біт i — i-те місце на карті. */
     public int chestMask() {
         return chests.mask();
-    }
-
-    public int chestGold() {
-        return chestGold;
     }
 
     /**
@@ -1180,7 +1243,8 @@ public final class World {
             results.add(new PlayerResult(slot, player.kills, player.damageDealt, player.damageReceived,
                     player.experienceGained, player.level, player.survivalTicks * 1000L / tickRate, status));
         }
-        return new GameplayMessages.MatchEnd(outcome, waves.wave(), durationMillis, totalKilled, totalSpawned, results);
+        return new GameplayMessages.MatchEnd(outcome, waves.wave(), durationMillis, totalKilled, totalSpawned, chestGold,
+                results);
     }
 
     /** Події, що сталися за останній тік. Список перезаписується наступним тіком. */

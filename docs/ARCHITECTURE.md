@@ -126,7 +126,7 @@ NetworkedSurvivors/
 ├── src/main/java/ua/diploma/survivors/
 │   ├── protocol/                    # пакети, повідомлення, кодеки снапшотів, квитки
 │   ├── game/                        # окремий процес (без Spring): net, match, replication, sim
-│   ├── backend/                     # Spring Boot застосунок: auth, lobby, match, player
+│   ├── backend/                     # Spring Boot застосунок: auth, lobby, match, shop, player
 │   └── bots/                        # headless-боти
 ├── src/main/resources/db/migration/ # Flyway V1__init.sql, ...
 ├── shared-protocol/

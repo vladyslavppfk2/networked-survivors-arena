@@ -21,6 +21,12 @@ final class MatchReportValidator {
     /** Запас на розбіжність годинників і час доставки звіту. */
     private static final Duration CLOCK_TOLERANCE = Duration.ofSeconds(10);
 
+    /**
+     * Із запасом: на останній, десятій хвилі сім сундуків дають 490. Обмеження лише для того, щоб
+     * помилка на сервері не роздала мільйони.
+     */
+    private static final int MAX_CHEST_GOLD_PER_WAVE = 1000;
+
     private final int maxDamagePerSecond;
 
     MatchReportValidator(int maxDamagePerSecond) {
@@ -38,6 +44,9 @@ final class MatchReportValidator {
         }
         if (report.totalEnemiesKilled() > report.totalEnemiesSpawned()) {
             return Optional.of("more enemies killed than spawned");
+        }
+        if (report.chestGold() > (long) MAX_CHEST_GOLD_PER_WAVE * report.wavesReached()) {
+            return Optional.of("implausible amount of gold from chests");
         }
         if (report.participants().isEmpty()) {
             return Optional.of("no participants");
