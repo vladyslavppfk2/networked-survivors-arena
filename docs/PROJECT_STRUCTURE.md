@@ -19,14 +19,16 @@
 │   │   ├── match/      квитки, прийом результатів, історія
 │   │   ├── player/     профіль і статистика
 │   │   ├── shop/       золото, покупки, спорядження героїв
+│   │   ├── hero/       досвід кожного героя і дерево прокачки
 │   │   └── common/     безпека, налаштування, помилки
-│   └── bots/           боти для перевірки сервера
+│   └── bots/           боти для перевірок і пакетних експериментів
 ├── src/main/resources/ server-defaults.yaml (гра), application.yml і db/migration (backend), logback.xml
 ├── src/test/java/      тести — у тих самих пакетах, що й код
 ├── config/server.yaml  конфіг ігрового сервера для локального запуску
 ├── shared-protocol/    те, що мусить бути однаковим у Java і C#: версія протоколу, еталонні вектори
 ├── art/                спрайти для клієнта (0x72, CC0) — див. ART.md
-├── experiments/        сценарії експериментів (scenarios/) і сирі результати (results/, у git не йдуть)
+├── experiments/        сценарії (scenarios/, генерує make_scenarios.py), сирі результати (results/, у git не йдуть),
+│                       обробка analyze.py → report/ (таблиці й графіки для дипломної)
 ├── docs/               уся документація
 ├── build.gradle.kts    єдиний файл збірки: залежності і команди запуску
 ├── Dockerfile          один на два образи: game-server і backend
@@ -35,7 +37,7 @@
 └── dev-keys/           ключі підпису квитків (генеруються, у git не йдуть)
 ```
 
-Код в одному модулі, але **запускається трьома окремими програмами** — `game.Main`, `backend.BackendApplication` і `bots.Main`. Гра і REST — різні процеси (ADR-002), щоб запити до API не впливали на рівність тіків.
+Код в одному модулі, але **запускається окремими програмами** — `game.Main`, `backend.BackendApplication`, `bots.Main` і `bots.Experiment`. Гра і REST — різні процеси (ADR-002), щоб запити до API не впливали на рівність тіків.
 
 **Хто від кого залежить:** `protocol` — ні від кого; `game` і `backend` — лише від `protocol`, одне про одного не знають; `game/sim` не знає про мережу. Це перевіряє `ArchitectureTest`.
 
@@ -49,6 +51,7 @@ Unity-клієнт — в окремому репозиторії [networked-sur
 |---|---|
 | `PacketType`, `ProtocolConstants`, `ProtocolException` | типи пакетів, ліміти (розмір payload, версія), помилка «зіпсований/чужий пакет» |
 | `Hero`, `Gear`, `Loadout` | коди героїв і предметів та їх поєднання — спільні для backend і game server |
+| `Talents` | дерево прокачки: вузли кожного героя, ціна, рівні з досвіду, перевірка маски |
 | `packet/BitWriter`, `BitReader` | побітовий запис/читання (LSB-first) — основа всіх компактних форматів |
 | `packet/IndexDelta` | кодування індексів сутностей приростами (5/10/18 біт) |
 | `packet/PacketHeader`, `PacketBuilder`, `PacketReader`, `PacketCrc` | 20-байтний заголовок, збирання і перевірка пакета з CRC32 |
@@ -115,6 +118,7 @@ Unity-клієнт — в окремому репозиторії [networked-sur
 | `match/ConnectTokenIssuer` | підписує квитки на матч |
 | `match/InternalMatchController` | ендпоінти `/internal/**` для game server-а |
 | `shop/ShopService` | магазин: баланс, купівля, спорядження; `match/GoldReward` рахує золото за матч |
+| `hero/HeroService` | досвід героїв після матчу, дерево прокачки (`GET /heroes`, `POST /heroes/{hero}/talents`) |
 | `player/ProfileService`, `StatsService`, `LevelCurve` | профіль, досвід і рівень акаунта, статистика |
 | `common/SecurityConfig`, `ServiceSecretFilter`, `AuthRateLimitFilter` | хто куди має доступ, обмеження частоти запитів |
 | `common/BackendProperties`, `GlobalExceptionHandler` | налаштування; помилки у форматі RFC 9457 |
@@ -127,6 +131,8 @@ Unity-клієнт — в окремому репозиторії [networked-sur
 | `BotClient` | повноцінний клієнт без графіки: handshake, INPUT, розбір снапшотів (зокрема delta), надійні повідомлення, вибір апгрейдів |
 | `DevTokens` | видача тестових connect token-ів замість backend |
 | `BackendClient` | наскрізна перевірка: акаунти → лобі → квитки → результат у базі (`--backend URL`) |
+| `Experiment` | `gradlew experiment`: для кожного сценарію й повтору — окремий game server, 4 боти, CSV у `experiments/results` |
+| `InterpolationProbe` | що отримав бот і що показав би клієнт з різною затримкою інтерполяції — для похибки картинки |
 
 ## 6. Тести
 

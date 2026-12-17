@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.event.TransactionalEventListener;
 import ua.diploma.survivors.backend.common.ApiException;
 import ua.diploma.survivors.backend.common.BackendProperties;
+import ua.diploma.survivors.backend.hero.HeroService;
 import ua.diploma.survivors.backend.lobby.Lobby.Member;
 import ua.diploma.survivors.backend.match.ConnectTokenIssuer.MatchTicket;
 import ua.diploma.survivors.backend.match.ConnectTokenIssuer;
@@ -43,17 +44,19 @@ class LobbyService {
     private final ProfileService profiles;
     private final MatchService matches;
     private final ShopService shop;
+    private final HeroService heroes;
     private final ConnectTokenIssuer tickets;
     private final BackendProperties properties;
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Lobby> lobbies = new HashMap<>();
 
-    LobbyService(ProfileService profiles, MatchService matches, ShopService shop, ConnectTokenIssuer tickets,
-                 BackendProperties properties, Clock clock) {
+    LobbyService(ProfileService profiles, MatchService matches, ShopService shop, HeroService heroes,
+                 ConnectTokenIssuer tickets, BackendProperties properties, Clock clock) {
         this.profiles = profiles;
         this.matches = matches;
         this.shop = shop;
+        this.heroes = heroes;
         this.tickets = tickets;
         this.properties = properties;
         this.clock = clock;
@@ -134,7 +137,8 @@ class LobbyService {
         if (!lobby.members.stream().allMatch(m -> m.ready)) {
             throw ApiException.conflict("NOT_ALL_READY", "Every player must be ready");
         }
-        lobby.members.forEach(m -> m.matchLoadout = shop.loadout(m.userId, m.hero));
+        // Спорядження й дерево фіксуються на старті: зміни посеред матчу підуть уже в наступний.
+        lobby.members.forEach(m -> m.matchLoadout = shop.loadout(m.userId, m.hero).withTalents(heroes.talents(m.userId, m.hero)));
         lobby.matchId = matches.create(lobby.members.stream().map(m -> new Entrant(m.userId, m.hero)).toList());
         lobby.matchRoster = lobby.members.stream().map(m -> m.userId).toList();
     }

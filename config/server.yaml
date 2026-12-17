@@ -2,3 +2,12 @@
 simulation:
   tickRate: 30
   map: dungeon
+
+# Справжня гра йде з оптимізаціями реплікації; в експериментах їх вмикають по одній (EXPERIMENTS.md).
+# Interest management вимкнено: мінікарта показує всіх ворогів арени.
+replication:
+  mode: delta
+  quantization: true
+  projectiles: events
+  # Сервер судить постріли й дотики ворогів по тому, що гравець бачив на екрані.
+  lagCompensation: true

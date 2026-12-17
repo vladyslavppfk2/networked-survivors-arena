@@ -78,7 +78,8 @@ public final class LifecycleMessages {
 
     private static Loadout readLoadout(ByteBuffer buf) {
         try {
-            return Loadout.byIds(Payloads.u8(buf), Payloads.u8(buf), Payloads.u8(buf));
+            // Дерево прокачки клієнтові не потрібне: що воно змінює (швидкість, зброю), приходить числами.
+            return Loadout.byIds(Payloads.u8(buf), Payloads.u8(buf), Payloads.u8(buf), 0);
         } catch (IllegalArgumentException e) {
             throw new ProtocolException(e.getMessage());
         }

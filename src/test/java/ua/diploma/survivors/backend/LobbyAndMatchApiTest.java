@@ -54,6 +54,8 @@ class LobbyAndMatchApiTest extends BackendTestBase {
         giveGold(guest, 800);
         post("/api/v1/shop/items/SPEAR/buy", guest, null).andExpect(status().isOk());
         post("/api/v1/shop/loadouts/KNIGHT", guest, "{\"weapon\":\"SPEAR\"}").andExpect(status().isOk());
+        jdbc.update("insert into hero_progress (user_id, hero, experience) values (?, 'KNIGHT', 900)", guest.id()); // рівень 3 — два очки
+        post("/api/v1/heroes/KNIGHT/talents", guest, "{\"talents\":3}").andExpect(status().isOk());
         post(lobby(code) + "/start", guest, null).andExpect(status().isForbidden());
         post(lobby(code) + "/start", host, null).andExpect(status().isAccepted());
 
@@ -65,7 +67,7 @@ class LobbyAndMatchApiTest extends BackendTestBase {
         assertThat(token.userId()).isEqualTo(guest.id());
         assertThat(token.displayName()).isEqualTo("Гравець");
         assertThat(token.roster()).containsExactly(host.id(), guest.id());
-        Loadout spearman = new Loadout(Hero.KNIGHT, Gear.SPEAR, null);
+        Loadout spearman = new Loadout(Hero.KNIGHT, Gear.SPEAR, null, 3);
         assertThat(token.loadout()).isEqualTo(spearman);
         UUID matchId = token.matchId();
 
@@ -91,6 +93,10 @@ class LobbyAndMatchApiTest extends BackendTestBase {
         get("/api/v1/profiles/me", host)
                 .andExpect(jsonPath("$.experience").value(320))
                 .andExpect(jsonPath("$.level").value(3));
+        // Досвід іде й героєві, яким грали: господар — лучниця, гість — лицар.
+        get("/api/v1/heroes", host).andExpect(jsonPath("$.heroes[1].experience").value(320))
+                .andExpect(jsonPath("$.heroes[0].experience").value(0));
+        get("/api/v1/heroes", guest).andExpect(jsonPath("$.heroes[0].experience").value(990));
         // 3 хвилі × 10 + 50 вбитих / 10 + перемога 100 + сундуки 85 — обом однаково і один раз.
         for (Player player : new Player[] {host, guest}) {
             get("/api/v1/shop", player).andExpect(jsonPath("$.gold").value(220));
@@ -104,7 +110,9 @@ class LobbyAndMatchApiTest extends BackendTestBase {
                 .andExpect(jsonPath("$.totalItems").value(1))
                 .andExpect(jsonPath("$.items[0].matchId").value(matchId.toString()))
                 .andExpect(jsonPath("$.items[0].outcome").value("VICTORY"))
-                .andExpect(jsonPath("$.items[0].kills").value(20));
+                .andExpect(jsonPath("$.items[0].kills").value(20))
+                .andExpect(jsonPath("$.items[0].hero").exists())
+                .andExpect(jsonPath("$.items[0].goldGained").isNumber());
         get("/api/v1/matches/" + matchId, host)
                 .andExpect(jsonPath("$.status").value("FINISHED"))
                 .andExpect(jsonPath("$.result.totalEnemiesKilled").value(50))

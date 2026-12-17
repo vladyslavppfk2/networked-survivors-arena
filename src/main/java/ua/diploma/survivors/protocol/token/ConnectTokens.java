@@ -28,7 +28,7 @@ import ua.diploma.survivors.protocol.packet.DisconnectReason;
 public final class ConnectTokens {
 
     public static final int SIGNATURE_SIZE = 64;
-    private static final int VERSION = 3;
+    private static final int VERSION = 4;
     private static final String ALGORITHM = "Ed25519";
 
     private ConnectTokens() {
@@ -93,6 +93,7 @@ public final class ConnectTokens {
         buf.put((byte) t.loadout().hero().id());
         buf.put((byte) Gear.idOf(t.loadout().weapon()));
         buf.put((byte) Gear.idOf(t.loadout().amulet()));
+        buf.putShort((short) t.loadout().talents());
         buf.put((byte) t.roster().size());
         t.roster().forEach(id -> putUuid(buf, id));
         buf.putLong(t.issuedAtMillis());
@@ -114,7 +115,7 @@ public final class ConnectTokens {
             byte[] name = new byte[Byte.toUnsignedInt(buf.get())];
             buf.get(name);
             Loadout loadout = Loadout.byIds(Byte.toUnsignedInt(buf.get()), Byte.toUnsignedInt(buf.get()),
-                    Byte.toUnsignedInt(buf.get()));
+                    Byte.toUnsignedInt(buf.get()), Short.toUnsignedInt(buf.getShort()));
             int rosterSize = Byte.toUnsignedInt(buf.get());
             List<UUID> roster = new ArrayList<>(rosterSize);
             for (int i = 0; i < rosterSize; i++) {

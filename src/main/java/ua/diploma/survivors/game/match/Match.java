@@ -26,6 +26,7 @@ import ua.diploma.survivors.game.sim.WorldListener;
 import ua.diploma.survivors.protocol.PacketType;
 import ua.diploma.survivors.protocol.ProtocolConstants;
 import ua.diploma.survivors.protocol.ProtocolException;
+import ua.diploma.survivors.protocol.Talents;
 import ua.diploma.survivors.protocol.message.GameEvent;
 import ua.diploma.survivors.protocol.message.GameplayMessages.ChestOpened;
 import ua.diploma.survivors.protocol.message.GameplayMessages.Chests;
@@ -522,7 +523,8 @@ public final class Match {
         PlayerEntity player = world.player(who.clientIndex);
         WeaponStats weapon = player.weaponStats(player.stats.weapon());
         enqueueReliable(to, ReliableMessageType.PLAYER_JOINED,
-                new PlayerJoined(who.clientIndex, player.loadout, player.baseMoveSpeed(), weapon.cooldownSeconds(),
+                new PlayerJoined(who.clientIndex, player.loadout, player.baseMoveSpeed(),
+                        weapon.cooldownSeconds() * (1 - player.talent(Talents.Effect.COOLDOWN)),
                         weapon.reach(), weapon.halfArc(), who.displayName).encode());
         for (Upgrade upgrade : Upgrade.values()) {
             int level = player.upgradeLevel(upgrade);

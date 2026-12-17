@@ -133,10 +133,12 @@ NetworkedSurvivors/
 │   ├── PROTOCOL_VERSION             # одне число, перевіряється обома сторонами
 │   ├── test-vectors/*.json          # байт-у-байт еталонні пакети для C# і Java тестів
 │   └── movement-vectors/*.json      # еталонні траєкторії руху (паритет prediction)
-├── analysis/                        # Python-скрипти обробки результатів експериментів
 ├── experiments/
+│   ├── make_scenarios.py            # генерує сценарії за планом EXPERIMENTS.md
 │   ├── scenarios/*.yaml             # конфігурації експериментів
-│   └── results/                     # CSV/JSON (у .gitignore, крім підсумкових)
+│   ├── analyze.py                   # таблиці й графіки з сирих CSV
+│   ├── results/                     # сирі CSV/JSON (у .gitignore)
+│   └── report/                      # RESULTS.md, підсумкові CSV і графіки для дипломної
 └── docs/
 ```
 

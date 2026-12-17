@@ -2,7 +2,7 @@
 
 Кооперативна top-down survivors-like гра на 2–4 гравці з **авторитетним Java-сервером** і Unity-клієнтом. Головна мета проєкту — не стільки сама гра, скільки **дослідження та порівняння методів синхронізації ігрового стану**: client-side prediction, reconciliation, interpolation, lag compensation, delta compression, quantization, interest management.
 
-> **Статус:** уся серверна частина готова (Phase 1–7): авторитетний game server з повною кооперативною грою і техніками оптимізації реплікації та backend з акаунтами, лобі й історією матчів. Перевірено ботами наскрізь — від реєстрації до результату в базі. Прототип Unity-клієнта вже грає (акаунти, герої, карта зі стінами й сундуками, магазин зброї та амулетів); прокачка й експерименти — попереду. Див. [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md), а що де лежить — [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md).
+> **Статус:** проєкт завершено. Авторитетний game server з повною кооперативною грою і техніками оптимізації реплікації, backend з акаунтами, лобі, магазином, прокачкою героїв та історією матчів, Unity-клієнт (герої, карта зі стінами й сундуками, магазин, дерево прокачки, звук, гра по локальній мережі). Експерименти для дипломної проводяться одним запуском, результати — в [experiments/report](experiments/report/RESULTS.md). Див. [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md), а що де лежить — [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md).
 
 ## Компоненти
 
@@ -15,7 +15,7 @@
 | `bots` | Java | Headless-боти для перевірок і експериментів |
 | PostgreSQL | 17 | Постійні дані (не ігровий тік!) |
 | `shared-protocol/` | JSON | Версія протоколу та еталонні вектори для C# і Java |
-| `analysis/` | Python (pandas, matplotlib) | Обробка CSV, графіки для дипломної |
+| `experiments/` | YAML, Python (pandas, matplotlib) | Сценарії експериментів, обробка CSV, графіки для дипломної |
 
 Увесь Java-код — в одному модулі, у пакетах `game`, `protocol`, `backend`, `bots` папки `src/main/java/ua/diploma/survivors/`.
 
@@ -80,6 +80,18 @@ docker compose ps             # усі сервіси мають бути (healt
 | Backend API | http://127.0.0.1:8080 | http://127.0.0.1:8080/actuator/health |
 | PostgreSQL | `127.0.0.1:5432` | `docker compose exec postgres pg_isready` |
 
+### Гра по локальній мережі
+
+Друзі в тій самій мережі можуть грати з вашим сервером. Backend за замовчуванням слухає лише `127.0.0.1`; щоб відкрити його для мережі, задайте IP цього комп'ютера:
+
+```powershell
+$env:BACKEND_BIND = '0.0.0.0'
+$env:GAME_SERVER_PUBLIC_HOST = '192.168.0.15'   # IP цього комп'ютера в локальній мережі
+docker compose up -d
+```
+
+У грі на екрані входу друзі вписують у поле «Сервер» `192.168.0.15` (порт 8080 і `http://` клієнт допише сам). Брандмауер Windows має пропускати TCP 8080 і UDP 7777, мережа — «Приватна». У збірці для гравців те саме робить `5-Start-Server-For-Network.bat`.
+
 ## Запуск game server локально (без Docker)
 
 ```powershell
@@ -99,6 +111,16 @@ docker compose ps             # усі сервіси мають бути (healt
 Матч за замовчуванням триває 10 хвилин після 3-секундного відліку, хвиля — 60 с. Для швидкої перевірки цілого матчу можна вкоротити: `SURVIVORS_MATCH_DURATION_SECONDS=60`, `SURVIVORS_SPAWNING_WAVE_SECONDS=15`. Для експериментів із мережею зручний режим зі сталою кількістю ворогів і невразливими гравцями: `SURVIVORS_SPAWNING_MODE=frozen`, `SURVIVORS_SPAWNING_FROZEN_ENEMIES=400`, `SURVIVORS_MATCH_INVULNERABLE_PLAYERS=true`.
 
 Будь-який параметр конфігурації можна перевизначити змінною середовища `SURVIVORS_<СЕКЦІЯ>_<КЛЮЧ>`, напр. `SURVIVORS_SIMULATION_TICK_RATE=60`, `SURVIVORS_REPLICATION_MODE=delta`. Повний перелік — [server-defaults.yaml](src/main/resources/server-defaults.yaml).
+
+## Експерименти для дипломної
+
+```powershell
+python experiments/make_scenarios.py      # сценарії в experiments/scenarios (вже згенеровано)
+.\gradlew.bat experiment                  # усі сценарії по 5 повторів, ~3 години
+python experiments/analyze.py             # таблиці й графіки в experiments/report
+```
+
+Для кожного повтору запускається окремий game server (порти 7790/8090, тож можна не зупиняти Docker) і 4 боти: бот 1 — еталон без затримок, решта — з емуляцією мережі сценарію. Сирі CSV лягають у `experiments/results/<сценарій>/<повтор>/` (у git не потрапляють). Перерваний пакет можна просто запустити знову: готові повтори пропускаються. Швидка перевірка: `.\gradlew.bat experiment --args="--only a-rtt100 --repeats 1 --warmup 3 --measure 6"`. Методика — [EXPERIMENTS.md](docs/EXPERIMENTS.md).
 
 ## Як перевірити, що сервер працює
 

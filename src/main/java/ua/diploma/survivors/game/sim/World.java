@@ -7,6 +7,7 @@ import ua.diploma.survivors.game.ServerConfig;
 import ua.diploma.survivors.protocol.Gear;
 import ua.diploma.survivors.protocol.Hero;
 import ua.diploma.survivors.protocol.Loadout;
+import ua.diploma.survivors.protocol.Talents;
 import ua.diploma.survivors.protocol.message.GameEvent;
 import ua.diploma.survivors.protocol.message.GameplayMessages.ChestBonus;
 import ua.diploma.survivors.protocol.message.GameplayMessages.ChestOpened;
@@ -65,7 +66,7 @@ public final class World {
     /** Скільки гравець лежить, чекаючи на допомогу (GAME_SERVER.md §10). */
     private static final float DOWNED_SECONDS = 15f;
     /** Скільки товариш має простояти поруч, щоб підняти. */
-    private static final float REVIVE_SECONDS = 3f;
+    static final float REVIVE_SECONDS = 3f;
     private static final float REVIVE_RADIUS = 1.5f;
     private static final float REVIVE_HP_FRACTION = 0.3f;
     private static final float RESPAWN_HP_FRACTION = 0.5f;
@@ -74,7 +75,15 @@ public final class World {
     private static final int MAX_HP_BONUS_HEAL = 20;
 
     /** Скільки здоров'я повертає «Серце дракона» на початку хвилі. */
-    private static final float DRAGON_HEART_HEAL = 0.25f;
+    static final float DRAGON_HEART_HEAL = 0.25f;
+    /** У скільки разів швидше піднімає товариш із «Хрестом медика». */
+    static final int MEDIC_REVIVE_SPEED = 2;
+    /** Радіус «Бойового кличу» з дерева прокачки, м. */
+    static final float RALLY_RADIUS = 5f;
+    /** Скільки гравець невразливий після «Другого дихання». */
+    private static final float SECOND_WIND_INVULNERABILITY_SECONDS = 2f;
+    /** Множник «важкого удару»: зараз застосовується до пострілу, який саме відбувається. */
+    private float blowBoost = 1f;
     /** Кут між стрілами, що вилітають разом. */
     private static final float VOLLEY_SPREAD = (float) Math.toRadians(8);
 
@@ -125,6 +134,8 @@ public final class World {
     private final Chests chests;
     /** Буфер для результатів запиту до сітки — один на весь світ, щоб не алокувати щоразу. */
     private final int[] nearby = new int[512];
+    /** Який тік бачив кожен гравець, коли надсилав останню команду; 0 — ще нічого не бачив. */
+    private final int[] viewTicks = new int[MAX_PLAYERS];
     /** Так само один на світ: сюди {@link GameMap#move} і {@link FlowField#target} пишуть точку. */
     private final float[] point = new float[2];
     private final List<GameEvent> events = new ArrayList<>();
@@ -248,7 +259,7 @@ public final class World {
         if (waves.update(runningTicks)) {
             listener.onWaveStarted(waves.wave());
             respawnFallenPlayers();
-            healDragonHearts();
+            healAtWaveStart();
             if (chests.refill(players, random)) {
                 listener.onChestsChanged(chests.mask());
             }
@@ -261,6 +272,7 @@ public final class World {
             if (player != null) {
                 InputCommand command = commands[player.clientIndex];
                 int viewTick = viewTicks == null ? tick : viewTicks[player.clientIndex];
+                this.viewTicks[player.clientIndex] = viewTick;
                 actPlayer(player, command == null ? InputCommand.IDLE : command, viewTick);
             }
         }
@@ -299,7 +311,8 @@ public final class World {
      * якщо товариш на секунду відійшов від ворога, — він повільно спадає.
      */
     private void updateDownedPlayers() {
-        int reviveTicks = seconds(REVIVE_SECONDS);
+        // Прогрес рахуємо в половинках тіку: так «на 50 % швидше» лишається цілим числом.
+        int reviveTicks = 2 * seconds(REVIVE_SECONDS);
         for (PlayerEntity player : players) {
             if (player == null || player.state != PlayerState.STATE_DOWNED) {
                 continue;
@@ -308,7 +321,7 @@ public final class World {
             if (help > 0) {
                 player.reviveProgressTicks += help;
             } else if (player.reviveProgressTicks > 0) {
-                player.reviveProgressTicks--;
+                player.reviveProgressTicks = Math.max(0, player.reviveProgressTicks - 2);
             }
             if (player.reviveProgressTicks >= reviveTicks) {
                 revive(player, REVIVE_HP_FRACTION);
@@ -320,7 +333,7 @@ public final class World {
         }
     }
 
-    /** 0 — поруч нікого, 1 — звичайна допомога, 2 — допомагає гравець з амулетом медика. */
+    /** На скільки половинок тіку просувається підйом: 0 — поруч нікого, 2 — звичайна допомога. */
     private int helpFromAllies(PlayerEntity downed) {
         int help = 0;
         for (PlayerEntity other : players) {
@@ -328,7 +341,8 @@ public final class World {
                 float dx = other.posX - downed.posX;
                 float dy = other.posY - downed.posY;
                 if (dx * dx + dy * dy <= REVIVE_RADIUS * REVIVE_RADIUS) {
-                    help = Math.max(help, other.wears(Gear.MEDIC_AMULET) ? 2 : 1);
+                    float speed = (other.wears(Gear.MEDIC_AMULET) ? MEDIC_REVIVE_SPEED : 1) * (1 + other.talent(Talents.Effect.REVIVE));
+                    help = Math.max(help, Math.round(2 * speed));
                 }
             }
         }
@@ -355,10 +369,15 @@ public final class World {
         }
     }
 
-    private void healDragonHearts() {
+    private void healAtWaveStart() {
         for (PlayerEntity player : players) {
-            if (player != null && player.isAlive() && player.wears(Gear.DRAGON_HEART)) {
-                heal(player, DRAGON_HEART_HEAL);
+            if (player == null) {
+                continue;
+            }
+            player.secondWindReady = true;
+            float fraction = (player.wears(Gear.DRAGON_HEART) ? DRAGON_HEART_HEAL : 0f) + player.talent(Talents.Effect.WAVE_HEAL);
+            if (player.isAlive() && fraction > 0) {
+                heal(player, fraction);
             }
         }
     }
@@ -411,6 +430,9 @@ public final class World {
             if (weapon.manual() && !command.pressed(InputCommand.FIRE)) {
                 continue;
             }
+            int every = Math.round(player.talent(Talents.Effect.HEAVY_BLOW));
+            boolean heavy = weapon.manual() && every > 0 && (player.mainAttacks + 1) % every == 0;
+            blowBoost = heavy ? 2f : 1f;
             boolean fired = switch (weapon.kind) {
                 case AIMED_PROJECTILE -> shoot(player, weapon, level, command.aimAngle());
                 case HITSCAN -> fireLaser(player, weapon, level, command.aimAngle(), viewTick);
@@ -418,6 +440,10 @@ public final class World {
                 case NOVA -> fireNova(player, weapon, level);
                 case AURA -> pulseAura(player, weapon, level);
             };
+            blowBoost = 1f;
+            if (fired && weapon.manual()) {
+                player.mainAttacks++;
+            }
             if (fired) {
                 int cooldown = Math.max(1, Math.round(player.weaponStats(weapon).cooldownSeconds()
                         * player.cooldownFactor() * tickRate));
@@ -698,10 +724,28 @@ public final class World {
     }
 
     private float might(PlayerEntity player) {
-        return player.might() * (tick < furyUntilTick ? FURY_DAMAGE : 1f);
+        return player.might() * (tick < furyUntilTick ? FURY_DAMAGE : 1f) * rally(player) * blowBoost;
+    }
+
+    /** «Бойовий клич»: найсильніший із тих, хто поруч і має цей вузол, — бонуси не складаються. */
+    private float rally(PlayerEntity player) {
+        float best = 0;
+        for (PlayerEntity other : players) {
+            if (other != null && other.isAlive() && other.talent(Talents.Effect.RALLY) > best) {
+                float dx = other.posX - player.posX;
+                float dy = other.posY - player.posY;
+                if (dx * dx + dy * dy <= RALLY_RADIUS * RALLY_RADIUS) {
+                    best = other.talent(Talents.Effect.RALLY);
+                }
+            }
+        }
+        return 1 + best;
     }
 
     private void damageEnemy(int enemy, float baseDamage, float critChance, PlayerEntity owner) {
+        if (owner != null) {
+            critChance += owner.talent(Talents.Effect.CRIT);
+        }
         boolean crit = critChance > 0 && random.nextDouble() < critChance;
         float damage = baseDamage * (crit ? Weapon.CRIT_MULTIPLIER : 1f);
         float dealt = Math.min(damage, enemies.hp[enemy]);
@@ -922,6 +966,10 @@ public final class World {
     /**
      * Вороги ранять дотиком. Після удару гравець коротко невразливий: без цього десять ворогів
      * навколо знімали б 100 HP за пару тіків, і гравець не встигав би навіть зреагувати.
+     *
+     * <p>З lag compensation дотик має бути і зараз, і на екрані гравця. Себе гравець бачить
+     * без затримки (prediction), а ворогів — трохи в минулому (інтерполяція). Без цієї перевірки
+     * ворог, що женеться слідом, ранить ще до того, як на екрані торкнувся героя.
      */
     private void applyContactDamage() {
         if (rules.invulnerablePlayers()) {
@@ -931,6 +979,7 @@ public final class World {
             if (player == null || !player.isAlive() || tick < player.invulnerableUntilTick) {
                 continue;
             }
+            int seen = rewindTick(viewTicks[player.clientIndex]);
             int damage = 0;
             int n = enemyGrid.query(player.posX, player.posY, PlayerEntity.RADIUS + EnemyArchetype.MAX_RADIUS, nearby);
             for (int k = 0; k < n; k++) {
@@ -942,11 +991,21 @@ public final class World {
                 float dx = enemies.posX[j] - player.posX;
                 float dy = enemies.posY[j] - player.posY;
                 float touch = PlayerEntity.RADIUS + type.radius;
-                if (dx * dx + dy * dy <= touch * touch) {
+                if (dx * dx + dy * dy <= touch * touch && touchedOnScreen(player, j, touch, seen)) {
                     damage = Math.max(damage, type.contactDamage); // б'є найсильніший, а не всі разом
                 }
             }
             if (damage == 0) {
+                continue;
+            }
+            damage = Math.max(1, Math.round(damage * (1 - Math.min(0.6f, player.talent(Talents.Effect.ARMOR)))));
+            float secondWind = player.talent(Talents.Effect.SECOND_WIND);
+            if (damage >= player.hp && secondWind > 0 && player.secondWindReady) {
+                // «Друге дихання»: замість падіння — трохи здоров'я і дві секунди спокою.
+                player.secondWindReady = false;
+                player.hp = Math.max(1, Math.round(player.maxHp() * secondWind));
+                player.invulnerableUntilTick = tick + seconds(SECOND_WIND_INVULNERABILITY_SECONDS);
+                events.add(new GameEvent.Hit(true, player.clientIndex, damage, false));
                 continue;
             }
             int taken = Math.min(damage, player.hp);
@@ -963,6 +1022,19 @@ public final class World {
                 events.add(new GameEvent.PlayerDowned(player.clientIndex));
             }
         }
+    }
+
+    /** Чи торкався ворог гравця в тому стані світу, який гравець бачив; −1 — перевіряти нема з чим. */
+    private boolean touchedOnScreen(PlayerEntity player, int enemy, float touch, int seenTick) {
+        if (seenTick < 0) {
+            return true;
+        }
+        if (enemy >= history.count(seenTick) || history.generation(seenTick, enemy) != enemies.generation(enemy)) {
+            return false; // на екрані цього ворога ще не було
+        }
+        float dx = history.posX(seenTick, enemy) - player.posX;
+        float dy = history.posY(seenTick, enemy) - player.posY;
+        return dx * dx + dy * dy <= touch * touch;
     }
 
     // ------------------------------------------------------------------------------------

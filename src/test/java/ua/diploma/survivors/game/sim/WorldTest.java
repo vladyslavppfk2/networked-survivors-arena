@@ -446,6 +446,101 @@ class WorldTest {
         return EnemyArchetype.RUNNER.baseHp - w.enemies().hp[runner];
     }
 
+    @Test
+    void lagCompensationHurtsOnlyWhenEnemyTouchesOnScreen() {
+        // Гравець бачить ворогів на 5 тіків у минулому. Ворог біжить на нього; без компенсації він
+        // ранить, щойно торкнувся на сервері, з компенсацією — лише коли торкнувся й на екрані.
+        int plain = ticksUntilContactHit(false);
+        int compensated = ticksUntilContactHit(true);
+        assertThat(compensated - plain).isBetween(3, 6);
+    }
+
+    private static int ticksUntilContactHit(boolean lagCompensation) {
+        World w = new World(SIMULATION, NO_SPAWNING, RULES, 1, WorldListener.NONE, lagCompensation);
+        PlayerEntity player = w.addPlayer(0, 0, 0);
+        w.enemies().spawn(EnemyArchetype.RUNNER, 3, 0, 0);
+        for (int t = 1; t <= 60; t++) {
+            w.step(new InputCommand[4], new int[]{Math.max(0, w.tick() - 4), 0, 0, 0});
+            if (player.damageReceived > 0) {
+                return t;
+            }
+        }
+        throw new AssertionError("enemy never hit");
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Дерево прокачки
+    // ------------------------------------------------------------------------------------
+
+    private static final int OFFENSE = 0b11111, DEFENSE = OFFENSE << 5, SUPPORT = OFFENSE << 10;
+
+    @Test
+    void everyFourthSwingHitsTwiceAsHard() {
+        world.addPlayer(0, new Loadout(Hero.KNIGHT, null, null, OFFENSE), 0, 0);
+        int brute = world.enemies().spawn(EnemyArchetype.BRUTE, 1.5f, 0, 0);
+        world.enemies().hp[brute] = 1e6f;
+        List<GameEvent.Hit> hits = new ArrayList<>();
+        for (int t = 0; t < 8 * 16; t++) {
+            world.enemies().posX[brute] = 1.5f; // меч відкидає — повертаємо під удар
+            world.enemies().posY[brute] = 0;
+            world.step(FIRE_EAST);
+            world.events().stream().filter(e -> e instanceof GameEvent.Hit h && !h.targetIsPlayer())
+                    .forEach(e -> hits.add((GameEvent.Hit) e));
+        }
+        assertThat(hits).hasSizeGreaterThanOrEqualTo(8);
+        float base = Weapon.SWORD.damage * 1.16f; // два вузли по +8 %
+        for (int i = 0; i < 8; i++) {
+            GameEvent.Hit hit = hits.get(i);
+            float expected = base * (i % 4 == 3 ? 2 : 1) * (hit.crit() ? Weapon.CRIT_MULTIPLIER : 1);
+            assertThat((float) hit.damage()).as("hit %d", i).isCloseTo(expected, within(1f));
+        }
+    }
+
+    @Test
+    void secondWindSavesOncePerWaveAndArmorSoftensHits() {
+        PlayerEntity knight = world.addPlayer(0, new Loadout(Hero.KNIGHT, null, null, DEFENSE), 0, 0);
+        assertThat(knight.maxHp()).isEqualTo(Math.round(180 * 1.2f));
+        knight.hp = 5;
+        world.enemies().spawn(EnemyArchetype.BRUTE, 0.5f, 0, 0);
+        world.step(IDLE);
+        assertThat(knight.isAlive()).isTrue();
+        assertThat(knight.hp).isEqualTo(Math.round(knight.maxHp() * 0.3f));
+
+        // Друге дихання вже витрачено: тепер удар валить, а броня зрізала 20 % від 20 шкоди.
+        knight.hp = 100;
+        knight.invulnerableUntilTick = 0;
+        world.step(IDLE);
+        assertThat(knight.damageReceived).isEqualTo(16);
+        knight.hp = 3;
+        knight.invulnerableUntilTick = 0;
+        world.step(IDLE);
+        assertThat(knight.state).isEqualTo(PlayerState.STATE_DOWNED);
+    }
+
+    @Test
+    void rallyStrengthensEveryoneNearby() {
+        World w = new World(SIMULATION, NO_SPAWNING, RULES, 1, WorldListener.NONE, false);
+        w.addPlayer(0, new Loadout(Hero.MAGE, null, null, SUPPORT), 0, 0);
+        PlayerEntity archer = w.addPlayer(1, Hero.ARCHER, 1, 0);
+        PlayerEntity far = w.addPlayer(2, Hero.ARCHER, 30, 0);
+        int near = w.enemies().spawn(EnemyArchetype.BRUTE, 4, 0, 0);
+        int alone = w.enemies().spawn(EnemyArchetype.BRUTE, 33, 0, 0);
+        InputCommand fire = new InputCommand(0, 0, 0, InputCommand.FIRE, 0);
+        w.step(new InputCommand[]{null, fire, fire, null});
+        float[] damage = new float[2]; // без критів: шанс криту випадковий
+        for (int t = 0; t < 10; t++) {
+            w.step(IDLE);
+            for (GameEvent e : w.events()) {
+                if (e instanceof GameEvent.Hit h && !h.targetIsPlayer() && (h.targetId() == near || h.targetId() == alone)) {
+                    damage[h.targetId() == near ? 0 : 1] = h.damage() / (h.crit() ? Weapon.CRIT_MULTIPLIER : 1);
+                }
+            }
+        }
+        assertThat(archer.damageDealt).isPositive();
+        assertThat(far.damageDealt).isPositive();
+        assertThat(damage[0] / damage[1]).isCloseTo(1.1f, within(0.02f));
+    }
+
     // ------------------------------------------------------------------------------------
     // Досвід і апгрейди
     // ------------------------------------------------------------------------------------

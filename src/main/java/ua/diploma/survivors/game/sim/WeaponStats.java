@@ -29,7 +29,7 @@ public record WeaponStats(float cooldownSeconds, float damage, float reach, int 
         return loadout.weapon() == null ? of(HeroStats.of(loadout.hero()).weapon()) : of(loadout.weapon());
     }
 
-    private static WeaponStats of(Gear weapon) {
+    static WeaponStats of(Gear weapon) {
         return switch (weapon) {
             // Вузько й далеко: менше ворогів за удар, зате можна не підпускати їх упритул.
             case SPEAR -> melee(0.50f, 14f, 4.2f, 22, 0.8f);
@@ -52,6 +52,19 @@ public record WeaponStats(float cooldownSeconds, float damage, float reach, int 
 
     private static WeaponStats shot(float cooldown, float damage, float reach, int pierce, int shots) {
         return new WeaponStats(cooldown, damage, reach, pierce, shots, 0, 0);
+    }
+
+    /**
+     * Та сама зброя з вузлами дерева прокачки.
+     *
+     * @param reachBonus частка до дальності
+     * @param arcDegrees на скільки градусів ширший змах (лише ближній бій)
+     * @param morePierce скількох ворогів ще пробиває
+     */
+    public WeaponStats withTalents(float reachBonus, float arcDegrees, int morePierce) {
+        float arc = halfArc > 0 ? halfArc + (float) Math.toRadians(arcDegrees / 2) : 0;
+        return new WeaponStats(cooldownSeconds, damage, reach * (1 + reachBonus), pierce + morePierce, shots,
+                arc, knockback);
     }
 
     /** +25 % за кожен рівень апгрейду. */

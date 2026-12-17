@@ -1,6 +1,7 @@
 package ua.diploma.survivors.bots;
 
 import java.net.InetSocketAddress;
+import java.nio.file.Path;
 import java.security.PrivateKey;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -29,6 +30,9 @@ import ua.diploma.survivors.protocol.transport.NetworkConditioner;
  * bots --backend http://127.0.0.1:8080 [--count 2] [--seconds 30] ...
  *     те саме, але через backend: акаунти, лобі, квитки, а наприкінці — результат з бази.
  *     Код виходу 1, якщо матч так і не з'явився в історії
+ *
+ * experiment [experiments/scenarios] [--only текст] [--repeats N] [--warmup S] [--measure S]
+ *     прогнати сценарії експериментів (docs/EXPERIMENTS.md), результати — в experiments/results
  * </pre>
  *
  * Запуск через Gradle (з кореня репозиторію):
@@ -49,6 +53,8 @@ public final class Main {
                 System.out.println("Keys written to " + DevTokens.DEFAULT_DIR.toAbsolutePath());
             }
             case "bots" -> runBots(options);
+            case "experiment" -> Experiment.run(
+                    Path.of(args.length > 1 && !args[1].startsWith("--") ? args[1] : "experiments/scenarios"), options);
             default -> usage();
         }
     }
@@ -139,7 +145,7 @@ public final class Main {
                 .orElse(0);
     }
 
-    private static Map<String, String> parseOptions(String[] args) {
+    static Map<String, String> parseOptions(String[] args) {
         Map<String, String> options = new HashMap<>();
         for (int i = 0; i < args.length; i++) {
             if (args[i].startsWith("--")) {
@@ -155,6 +161,7 @@ public final class Main {
         System.out.println("""
                 Usage:
                   gen-keys [--force]
+                  experiment [file-or-dir] [--only TEXT] [--repeats N] [--warmup S] [--measure S]
                   bots [--server host:port | --backend URL] [--count N] [--seconds S] [--heroes knight,archer,mage,dwarf] [--latency MS] [--jitter MS] [--loss PCT] [--seed N]
                 """);
     }

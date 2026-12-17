@@ -9,38 +9,31 @@
 
 ## 2. Структура скриптів
 
+Задуманий на початку поділ на десяток папок і asmdef-ів виявився зайвим для клієнта такого розміру: скриптів близько тридцяти, і їх простіше тримати в чотирьох папках за роллю.
+
 ```
 Assets/Scripts/
-├── Core/                 # GameBootstrap, ServiceLocator (мінімальний), AppStateMachine
-├── Configuration/        # NetConfig (ScriptableObject), CommandLineArgs
-├── Networking/
-│   ├── Transport/        # IUdpTransport, UdpSocketTransport (фоновий потік), NetworkConditioner
-│   ├── Protocol/         # PacketHeader, PacketTypes, messages, Crc32
-│   ├── Serialization/    # BitWriter, BitReader, Quantizer, FieldSchema
-│   ├── Session/          # NetSession, Handshake, AckTracker, ReliableChannel, RttEstimator, ServerClock
-│   └── Backend/          # BackendApiClient (UnityWebRequest), AuthStore
-├── Replication/          # ClientWorld, ViewRing, SnapshotDecoder, EntityRegistry (slot+generation), EventDispatcher
-├── Synchronization/
-│   ├── Prediction/       # InputSampler, InputHistory, LocalPlayerPredictor
-│   ├── Reconciliation/   # Reconciler, ErrorSmoother
-│   └── Interpolation/    # SnapshotBuffer, EntityInterpolator, ProjectileExtrapolator
-├── Gameplay/
-│   ├── Player/           # PlayerMovement (паритет з Java), PlayerView
-│   ├── Enemy/            # EnemyView, EnemyPool
-│   ├── Projectile/       # ProjectileSimulator (режим events), ProjectileView
-│   ├── Combat/           # HitEffects, DamageNumbers (косметика)
-│   ├── Abilities/        # UpgradeCatalog (лише відображення)
-│   └── Waves/            # WaveBanner
-├── UI/
-│   ├── MainMenu/  Lobby/  HUD/  Results/
-├── Debug/                # NetDiagnosticsOverlay, NetGraph, ExperimentRecorder
-└── Audio/
-Assets/Tests/
-├── EditMode/             # протокол (test vectors), квантизація, movement parity, interpolation
-└── PlayMode/             # підключення до локального сервера (опційно, з тегом)
+├── App.cs                # вхідна точка: екрани, лобі, магазин, запуск матчу
+├── Protocol/             # без залежностей від сцени, тестується в EditMode
+│   ├── Bits.cs  Packets.cs  Reliability.cs  Messages.cs  Snapshot.cs   # формат пакетів, ack, надійний канал, снапшоти
+│   ├── PlayerMovement.cs # рух і зіткнення — біт у біт як у Java (prediction)
+│   └── GameMap.cs        # карта зі стінами (той самий файл, що й на сервері)
+├── Net/
+│   ├── GameConnection.cs # UDP-з'єднання з game server-ом: handshake, ping, емулятор мережі
+│   └── BackendApi.cs     # REST: акаунт, лобі, магазин, герої, історія
+├── Game/
+│   ├── MatchClient.cs    # матч на клієнті: prediction + reconciliation, буфер інтерполяції, події
+│   ├── ArenaView.cs  PlayerView.cs  EnemyView.cs  ProjectileView.cs  ChestView.cs   # показ світу
+│   ├── GameInfo.cs       # назви й описи героїв, зброї, амулетів, апгрейдів
+│   ├── GearNumbers.cs    # числа з gear-stats.json (копія з сервера) для магазину й прокачки
+│   ├── Sound.cs          # звуки й музика: гучність загальна, музики й ефектів; M — вимкнути
+│   ├── GameSettings.cs   # налаштування гравця (PlayerPrefs): гучність, вікно, кадри, F3
+│   └── AutoPilot.cs      # сценарії для перевірок без людини (-auto …)
+└── UI/                   # IMGUI: LoginScreen, Menu (+ стилі Ui), ShopScreen, TalentsScreen,
+                          # HistoryScreen, SettingsScreen, Hud (+ пауза на Esc), Minimap,
+                          # MenuBackground — відео-фон меню (StreamingAssets/menu-background.mp4)
+Assets/Tests/EditMode/    # протокол на тест-векторах з Java, паритет руху, числа магазину й дерева
 ```
-
-Збірки розділені `asmdef`-ами: `Networking` і `Replication` не залежать від `UnityEngine` там, де можливо (чистий C#) — їх можна тестувати в EditMode і теоретично вивести в окрему бібліотеку.
 
 ## 3. Потоки
 
@@ -69,27 +62,25 @@ Update():
   views.Sync()
 ```
 
-## 5. Режими синхронізації (для експериментів напряму A)
+## 5. Синхронізація
 
-Перемикаються в `NetConfig` / командним рядком без перекомпіляції:
+Клієнт завжди працює в повному режимі: передбачення власного гравця + reconciliation з повтором непідтверджених команд, інші гравці й вороги — інтерполяція із затримкою в 2 інтервали снапшота, снаряди в режимі `events` — локальна симуляція від події появи. Окремих перемикачів режимів у клієнті немає: експерименти напряму A проводяться Java-ботами, які «малюють кадр» за тим самим алгоритмом інтерполяції і порівнюються з еталонним ботом (EXPERIMENTS.md, §3). Режими реплікації вмикає сервер, клієнт розуміє всі.
 
-| Режим | Власний гравець | Інші сутності |
-|---|---|---|
-| `NoPrediction` | позиція = останній снапшот | останній снапшот без інтерполяції |
-| `Prediction` | локальне передбачення, корекція «жорстким» snap-ом | без інтерполяції |
-| `PredictionReconciliation` | передбачення + replay непідтверджених команд | без інтерполяції |
-| `Full` | передбачення + reconciliation + згладжування помилки | інтерполяція з буфером |
+Меню: на екрані входу — назва гри, панель входу чи реєстрації і кнопки «Налаштування» та «Вийти з гри»; адреса сервера живе в налаштуваннях. Після входу — колонка «Грати / Герої / Прокачка героя / Магазин / Історія матчів / Налаштування / Вийти з гри» і обраний герой праворуч (стрілки перемикають героя). Фон — нарізка з матчу ботів, яку записала сама гра (`-auto host:… -clean -record папка -record-from 270`) і склав ffmpeg. У матчі Esc відкриває паузу: продовжити, налаштування, покинути матч; сама гра при цьому не зупиняється, бо світ спільний.
 
 ## 6. Діагностичний оверлей (F3)
 
-Показує: RTT (середній / джитер), втрати in/out %, вхідний/вихідний трафік (КБ/с), tick rate і snapshot rate сервера, вік останнього снапшота, розмір буфера інтерполяції, кількість корекцій reconciliation за секунду і середню величину корекції, кількість реплікованих сутностей за типами, кількість відкинутих снапшотів (відсутній baseline / незібрані фрагменти). Плюс міні-графік (NetGraph) байтів на снапшот.
+Показує FPS, RTT, вхідний трафік (КБ/с), кількість отриманих снапшотів, увімкнені режими реплікації (`delta + quant + events + lagcomp`), найбільшу корекцію reconciliation і кількість помітних корекцій, снапшоти без baseline і кількість ворогів.
 
-## 7. Інструменти для експериментів
+## 7. Перевірка без людини
 
-- `ExperimentRecorder` — пише CSV: `localTime, serverTickEstimate, predictedPos, renderedPos(remote players), correctionMagnitude, rtt, bytesIn`.
-- **Відтворення вводу**: `--input-script path.json` замінює `InputSampler` на детермінований скрипт (рух по колу, зигзаг, постріли) — однакові умови в усіх прогонах.
-- Запуск кількох інстансів: `--name`, `--server`, `--auto-join <lobbyCode>`, `--net-latency`, `--net-loss`, `--net-seed`.
+`AutoPilot` виконує ті самі дії, що й кнопки, і знімає скріншоти:
 
-## 8. Що неможливо перевірити з CLI
+- `-auto login|menu|shop|talents|history|solo|host:<файл>|join:<файл>` — сценарій; `host` записує код лобі у файл, `join` його читає;
+- `-hero`, `-gear`, `-name`, `-server`, `-profile`, `-players`, `-shots <папка>`, `-quit-after <с>`.
 
-Збірку Unity та PlayMode-тести в цьому середовищі запустити не вийде без встановленого Unity Editor і ліцензії. Для кожної фази, що зачіпає клієнт, буде інструкція з ручної перевірки, а логіка протоколу/синхронізації виноситься в чистий C#, який можна тестувати також через `dotnet test` (окремий тестовий проєкт, що посилається на ті ж `.cs` файли) — це варто вирішити в Phase 2.
+Поганої мережі клієнт сам не емулює: для перевірок вмикається емулятор на сервері (`SURVIVORS_NETWORK_SIMULATED_LATENCY_MS`, `…_JITTER_MS`, `…_LOSS_PERCENT`).
+
+## 8. Тести
+
+EditMode-тести (`Window → General → Test Runner`) перевіряють кодек протоколу на тест-векторах з Java, паритет руху на еталонних траєкторіях, числа магазину й дерева прокачки, розбір адреси сервера. Їх можна запустити й з командного рядка (`Unity -batchmode -runTests -testPlatform EditMode`).

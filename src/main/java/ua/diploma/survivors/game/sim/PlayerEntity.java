@@ -3,6 +3,7 @@ package ua.diploma.survivors.game.sim;
 import ua.diploma.survivors.protocol.Gear;
 import ua.diploma.survivors.protocol.Hero;
 import ua.diploma.survivors.protocol.Loadout;
+import ua.diploma.survivors.protocol.Talents;
 import ua.diploma.survivors.protocol.message.SnapshotMessage.PlayerState;
 
 /**
@@ -21,12 +22,19 @@ public final class PlayerEntity {
     public static final float RADIUS = 0.4f;
     public static final float BASE_PICKUP_RADIUS = 1.0f;
 
+    // Що дають амулети. Магазин показує ці самі числа (GearVectors).
+    public static final float GUARDIAN_HP_BONUS = 0.15f;
+    public static final float WIND_SPEED_BONUS = 0.05f;
+    public static final float MAGNET_RADIUS_BONUS = 1f;
+
     public final int clientIndex;
     /** Id сутностей 1..4 зарезервовані за гравцями. */
     public final int entityId;
     public final Hero hero;
     public final Loadout loadout;
     public final HeroStats stats;
+    /** Сума вузлів дерева прокачки за {@link Talents.Effect#ordinal()}. */
+    private final float[] talentBonus = new float[Talents.Effect.values().length];
     /** Числа кожної зброї за {@link Weapon#ordinal()}: основна залежить від покупки, решта — звичайна. */
     private final WeaponStats[] weaponStats = new WeaponStats[Weapon.values().length];
     public float posX;
@@ -67,6 +75,12 @@ public final class PlayerEntity {
     public int experienceGained;
     public int survivalTicks;
 
+    // ---- дерево прокачки ----
+    /** Скільки разів била основна зброя — для «кожного четвертого удару». */
+    public int mainAttacks;
+    /** «Друге дихання» ще не спрацювало в цій хвилі. */
+    public boolean secondWindReady = true;
+
     public PlayerEntity(int clientIndex, float spawnX, float spawnY) {
         this(clientIndex, Loadout.basic(Hero.DEFAULT), spawnX, spawnY);
     }
@@ -77,8 +91,17 @@ public final class PlayerEntity {
         this.loadout = loadout;
         this.hero = loadout.hero();
         this.stats = HeroStats.of(hero);
+        for (int i = 0; i < Talents.COUNT; i++) {
+            if (loadout.has(i)) {
+                Talents.Node node = Talents.node(hero, i);
+                talentBonus[node.effect().ordinal()] += node.value();
+            }
+        }
         for (Weapon weapon : Weapon.values()) {
-            weaponStats[weapon.ordinal()] = weapon == stats.weapon() ? WeaponStats.of(loadout) : WeaponStats.of(weapon);
+            weaponStats[weapon.ordinal()] = weapon == stats.weapon()
+                    ? WeaponStats.of(loadout).withTalents(talent(Talents.Effect.REACH), talent(Talents.Effect.ARC),
+                            Math.round(talent(Talents.Effect.PIERCE)))
+                    : WeaponStats.of(weapon);
         }
         this.hp = maxHp();
         this.posX = spawnX;
@@ -102,12 +125,18 @@ public final class PlayerEntity {
         return weaponStats[weapon.ordinal()];
     }
 
+    /** Сума вузлів дерева з таким ефектом; 0 — жодного не взято. */
+    public float talent(Talents.Effect effect) {
+        return talentBonus[effect.ordinal()];
+    }
+
     public boolean wears(Gear amulet) {
         return loadout.amulet() == amulet;
     }
 
     public int maxHp() {
-        return Math.round(stats.maxHp() * (wears(Gear.GUARDIAN_AMULET) ? 1.15f : 1f)) + 20 * upgradeLevel(Upgrade.MAX_HP);
+        float bonus = (wears(Gear.GUARDIAN_AMULET) ? GUARDIAN_HP_BONUS : 0f) + talent(Talents.Effect.MAX_HP);
+        return Math.round(stats.maxHp() * (1 + bonus)) + 20 * upgradeLevel(Upgrade.MAX_HP);
     }
 
     /** Швидкість руху, м/с. <b>Множник апгрейду має збігатися з C#</b> — від нього залежить prediction. */
@@ -117,7 +146,7 @@ public final class PlayerEntity {
 
     /** Швидкість без апгрейдів. Її сервер надсилає клієнтові числом, тож про амулет клієнт знати не мусить. */
     public float baseMoveSpeed() {
-        return stats.moveSpeed() * (wears(Gear.WIND_AMULET) ? 1.05f : 1f);
+        return stats.moveSpeed() * (1 + (wears(Gear.WIND_AMULET) ? WIND_SPEED_BONUS : 0f) + talent(Talents.Effect.MOVE_SPEED));
     }
 
     /** Чи можна запропонувати апгрейд: не на максимумі і це не основна зброя іншого героя. */
@@ -127,15 +156,16 @@ public final class PlayerEntity {
     }
 
     public float might() {
-        return 1 + 0.1f * upgradeLevel(Upgrade.MIGHT);
+        return 1 + 0.1f * upgradeLevel(Upgrade.MIGHT) + talent(Talents.Effect.DAMAGE);
     }
 
     public float cooldownFactor() {
-        return 1 - 0.08f * upgradeLevel(Upgrade.HASTE);
+        return (1 - 0.08f * upgradeLevel(Upgrade.HASTE)) * (1 - talent(Talents.Effect.COOLDOWN));
     }
 
     public float pickupRadius() {
-        return BASE_PICKUP_RADIUS + (wears(Gear.MAGNET_AMULET) ? 1f : 0f) + 0.75f * upgradeLevel(Upgrade.MAGNET);
+        return BASE_PICKUP_RADIUS + (wears(Gear.MAGNET_AMULET) ? MAGNET_RADIUS_BONUS : 0f) + 0.75f * upgradeLevel(Upgrade.MAGNET)
+                + talent(Talents.Effect.PICKUP);
     }
 
     /** Досвід до наступного рівня: 5, 10, 15… — рівні приходять часто на початку і рідше згодом. */

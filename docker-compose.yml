@@ -38,7 +38,8 @@ services:
       # Згенерувати обидва: gradlew genKeys
       - ./dev-keys/connect-token-private.key:/run/keys/connect-token-private.key:ro
     ports:
-      - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
+      # 127.0.0.1 — лише цей комп'ютер; 0.0.0.0 — і друзі в локальній мережі (див. README, «Гра по мережі»).
+      - "${BACKEND_BIND:-127.0.0.1}:${BACKEND_PORT:-8080}:8080"
     depends_on:
       postgres:
         condition: service_healthy

@@ -81,9 +81,12 @@ fun registerProgram(name: String, main: String, about: String, vararg arguments:
 registerProgram("runGame", "game.Main", "Ігровий сервер (UDP 7777)", "--config", "config/server.yaml")
 registerProgram("runBackend", "backend.BackendApplication", "REST API (HTTP 8080)")
 registerProgram("bots", "bots.Main", "Боти; параметри: --args=\"--count 3 --seconds 30\"")
+registerProgram("experiment", "bots.Experiment", "Експерименти зі сценаріїв experiments/scenarios; --args=\"--only b- --repeats 1\"")
 registerProgram("genKeys", "bots.Main", "Створює dev-ключі в dev-keys/", "gen-keys")
 registerProgram("generateMovementVectors", "game.sim.MovementVectors",
     "Оновлює еталонні траєкторії в shared-protocol/movement-vectors/")
+registerProgram("generateGearVectors", "game.sim.GearVectors",
+    "Оновлює числа зброї й амулетів для магазину: shared-protocol/test-vectors/gear-stats.json")
 registerProgram("generateSnapshotVectors", "protocol.replication.SnapshotVectors",
     "Оновлює shared-protocol/test-vectors/snapshots.json")
 

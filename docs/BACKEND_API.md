@@ -10,6 +10,7 @@ src/main/java/ua/diploma/survivors/backend/
 ├── match/           # MatchController, MatchService, MatchReportValidator, ConnectTokenIssuer,
 │                    # InternalMatchController (тільки для game server), сутності
 ├── shop/            # ShopController, ShopService: золото, покупки, спорядження
+├── hero/            # HeroController, HeroService: досвід кожного героя і дерево прокачки
 ├── player/          # ProfileController, ProfileService, StatsController, StatsService, LevelCurve
 └── common/          # SecurityConfig, ServiceSecretFilter, AuthRateLimitFilter, BackendProperties,
                      # ApiException, GlobalExceptionHandler, PageResponse, UuidV7
@@ -43,8 +44,10 @@ src/main/java/ua/diploma/survivors/backend/
 | GET | `/shop` | user | `{gold, items[code, hero, price, owned], loadouts[hero, weapon, amulet]}`; `hero = null` — амулет |
 | POST | `/shop/items/{code}/buy` | user | купити; ціну знає лише сервер. 409 `NOT_ENOUGH_GOLD` або `ALREADY_OWNED` |
 | POST | `/shop/loadouts/{hero}` | user | `{weapon, amulet}`, порожньо — зняти. 409 `NOT_OWNED`, 400 `WRONG_SLOT`. Діє з наступного матчу |
+| GET | `/heroes` | user | `{maxLevel, heroes[hero, level, experience, levelExperience, nextLevelExperience, points, spent, talents]}`; `nextLevelExperience = null` — рівень найвищий |
+| POST | `/heroes/{hero}/talents` | user | `{talents}` — уся маска дерева одразу, `0` — скинути безкоштовно. 422 `INVALID_TALENTS`: бракує очок або не взято попередній вузол. Діє з наступного матчу |
 | GET | `/players/{userId}/stats` | user | агрегована статистика |
-| GET | `/players/{userId}/matches?page&size` | user | історія матчів |
+| GET | `/players/{userId}/matches?page&size` | user | історія матчів: `matchId, outcome, finishedAt, durationMs, wavesReached, hero, kills, damageDealt, experienceGained, survivalTimeMs, goldGained, finalStatus` |
 | GET | `/matches/{matchId}` | учасник | деталі матчу, учасники, результат; чужому — 404 |
 | POST | `/lobbies` | user | створити → `{lobbyCode}` (6 символів) |
 | POST | `/lobbies/{code}/join` | user | приєднатися (макс. 4) |

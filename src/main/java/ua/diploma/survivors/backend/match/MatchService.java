@@ -21,6 +21,7 @@ import ua.diploma.survivors.backend.common.ApiException;
 import ua.diploma.survivors.backend.common.BackendProperties;
 import ua.diploma.survivors.backend.common.PageResponse;
 import ua.diploma.survivors.backend.common.UuidV7;
+import ua.diploma.survivors.backend.hero.HeroService;
 import ua.diploma.survivors.backend.match.MatchReport.FinalStatus;
 import ua.diploma.survivors.backend.match.MatchReport.Outcome;
 import ua.diploma.survivors.backend.match.MatchReport.ParticipantReport;
@@ -42,13 +43,14 @@ public class MatchService {
     private final ProfileService profiles;
     private final StatsService stats;
     private final ShopService shop;
+    private final HeroService heroes;
     private final ApplicationEventPublisher events;
     private final BackendProperties properties;
     private final MatchReportValidator validator;
     private final Clock clock;
 
     MatchService(MatchRepository matches, ParticipantRepository participants, ResultRepository results,
-                 ProfileService profiles, StatsService stats, ShopService shop,
+                 ProfileService profiles, StatsService stats, ShopService shop, HeroService heroes,
                  ApplicationEventPublisher events, BackendProperties properties, Clock clock) {
         this.matches = matches;
         this.participants = participants;
@@ -56,6 +58,7 @@ public class MatchService {
         this.profiles = profiles;
         this.stats = stats;
         this.shop = shop;
+        this.heroes = heroes;
         this.events = events;
         this.properties = properties;
         this.validator = new MatchReportValidator(properties.match().maxDamagePerSecond());
@@ -68,8 +71,8 @@ public class MatchService {
 
     /** Рядок історії: підсумок матчу і власні показники гравця в ньому. */
     public record HistoryEntry(UUID matchId, Outcome outcome, Instant finishedAt, long durationMs, int wavesReached,
-                               int kills, long damageDealt, int experienceGained, long survivalTimeMs,
-                               FinalStatus finalStatus) {
+                               Hero hero, int kills, long damageDealt, int experienceGained, long survivalTimeMs,
+                               int goldGained, FinalStatus finalStatus) {
     }
 
     /** {@code result} порожній, доки матч триває або якщо звіт відхилено. */
@@ -158,6 +161,7 @@ public class MatchService {
                 .sorted(Comparator.comparing(ParticipantReport::userId))
                 .forEach(p -> {
                     profiles.addExperience(p.userId(), p.experienceGained());
+                    heroes.addExperience(p.userId(), byUser.get(p.userId()).getHero(), p.experienceGained());
                     stats.addMatch(p.userId(), report.outcome() == Outcome.VICTORY, p.kills(), p.damageDealt(),
                             p.survivalTimeMs());
                     int gold = GoldReward.of(report, p);

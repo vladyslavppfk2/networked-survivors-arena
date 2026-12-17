@@ -75,10 +75,16 @@ public final class MetricsSink implements AutoCloseable {
         try (BufferedWriter out = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
             out.write("match_id,t_s,metric,value");
             out.newLine();
+            long lastFlush = System.nanoTime();
             while (true) {
                 String line = queue.poll(1, TimeUnit.SECONDS);
+                // Раз на секунду — на диск: файл можна читати «наживо», а якщо процес уб'ють
+                // (експерименти зупиняють сервер саме так), пропаде щонайбільше остання секунда.
+                if (line == null || System.nanoTime() - lastFlush > 1_000_000_000L) {
+                    out.flush();
+                    lastFlush = System.nanoTime();
+                }
                 if (line == null) {
-                    out.flush(); // тиша — скидаємо на диск, щоб файл можна було читати «наживо»
                     continue;
                 }
                 if (line == POISON) {

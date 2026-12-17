@@ -26,7 +26,7 @@ interface MatchRepository extends JpaRepository<MatchEntity, UUID> {
     @Query(value = """
             select new ua.diploma.survivors.backend.match.MatchService$HistoryEntry(
                 m.id, r.outcome, m.finishedAt, r.totalDurationMs, r.wavesReached,
-                p.kills, p.damageDealt, p.experienceGained, p.survivalTimeMs, p.finalStatus)
+                p.hero, p.kills, p.damageDealt, p.experienceGained, p.survivalTimeMs, p.goldGained, p.finalStatus)
             from ParticipantEntity p
                 join MatchEntity m on m.id = p.matchId
                 join ResultEntity r on r.matchId = p.matchId

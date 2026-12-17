@@ -1,0 +1,28 @@
+# Згенеровано experiments/make_scenarios.py — не редагуйте вручну.
+id: t-tick30
+seed: 42
+repeats: 5
+warmupSeconds: 10
+measureSeconds: 30
+bots: 4                      # бот 1 — еталон без затримок, боти 2-4 — з мережею нижче
+heroes: [ARCHER, MAGE, KNIGHT, DWARF]
+network:
+  latencyMs: 50       # в один бік, тобто RTT = 100 мс
+  jitterMs: 0
+  lossPercent: 1.0
+server:
+  simulation:
+    tickRate: 30
+    snapshotInterval: 2
+  spawning:
+    mode: frozen
+    frozenEnemies: 500
+  match:
+    invulnerablePlayers: true
+  replication:
+    mode: delta
+    quantization: true
+    interest: "off"
+    priority: "off"
+    projectiles: events
+    lagCompensation: true

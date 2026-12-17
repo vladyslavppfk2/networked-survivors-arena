@@ -124,6 +124,22 @@ public final class BotClient implements AutoCloseable {
     private final List<ReliableMessage> reliableReceived = new CopyOnWriteArrayList<>();
     private volatile MatchEnd matchEnd;
     private volatile int upgradesChosen;
+    private volatile Probe probe;
+
+    /**
+     * Спостерігач для експериментів: бачить кожен прийнятий снапшот і кожен тік бота.
+     * Викликається з потоку бота.
+     */
+    public interface Probe {
+        void onSnapshot(long nanos, SnapshotMessage snapshot);
+
+        void onFrame(long nanos);
+    }
+
+    /** Ставити до {@link #start()}. */
+    public void probe(Probe probe) {
+        this.probe = probe;
+    }
 
     public BotClient(String name, InetSocketAddress server, byte[] connectToken, NetworkConditioner.Settings network)
             throws IOException {
@@ -152,6 +168,9 @@ public final class BotClient implements AutoCloseable {
         while (running) {
             readSocket(receiveBuffer);
             long now = System.nanoTime();
+            // Пакети розбираємо щоітерації (~1 мс), а не раз на тік: так час приходу снапшота
+            // точний, як у клієнта з високим FPS. Це важливо для вимірювань інтерполяції.
+            processInbound(now);
             if (now < nextTick) {
                 LockSupport.parkNanos(Math.min(nextTick - now, 1_000_000L));
                 continue;
@@ -160,7 +179,6 @@ public final class BotClient implements AutoCloseable {
             if (now - nextTick > 5 * tickNanos) {
                 nextTick = now; // бот відстав (наприклад, машина перевантажена) — не доганяємо
             }
-            processInbound(now);
             switch (state) {
                 case CONNECTING -> handshakeStep(now);
                 case CONNECTED -> playStep(now);
@@ -296,6 +314,10 @@ public final class BotClient implements AutoCloseable {
         lastSnapshotTick = snapshot.serverTick();
         lastSnapshot = snapshot;
         snapshotsReceived++;
+        Probe p = probe;
+        if (p != null) {
+            p.onSnapshot(System.nanoTime(), snapshot);
+        }
         // Сервер підтвердив команди до lastProcessedInput — їх більше не треба повторювати в INPUT.
         firstUnackedCommandSeq = Math.max(firstUnackedCommandSeq, snapshot.lastProcessedInput() + 1);
 
@@ -363,6 +385,10 @@ public final class BotClient implements AutoCloseable {
     }
 
     private void playStep(long now) {
+        Probe p = probe;
+        if (p != null) {
+            p.onFrame(now);
+        }
         // Скрипт: повільно ходимо по колу, щоб позиція постійно змінювалась. Якщо поруч лежить
         // кристал — спершу йдемо по нього, інакше бот ніколи не отримав би рівня.
         double t = (now - startedNanos) / 1e9;

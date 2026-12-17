@@ -22,7 +22,7 @@ class ConnectTokensTest {
 
     private ConnectToken token(UUID user, long expiresAt) {
         return new ConnectToken(UUID.randomUUID(), user, "Тарас",
-                new Loadout(Hero.MAGE, Gear.STORM_STAFF, Gear.WIND_AMULET), List.of(me, friend), NOW, expiresAt, new byte[16]);
+                new Loadout(Hero.MAGE, Gear.STORM_STAFF, Gear.WIND_AMULET, 0b11111_00011), List.of(me, friend), NOW, expiresAt, new byte[16]);
     }
 
     @Test
@@ -35,7 +35,7 @@ class ConnectTokensTest {
         assertThat(verified.userId()).isEqualTo(me);
         assertThat(verified.displayName()).isEqualTo("Тарас");
         assertThat(verified.loadout())
-                .isEqualTo(new Loadout(Hero.MAGE, Gear.STORM_STAFF, Gear.WIND_AMULET));
+                .isEqualTo(new Loadout(Hero.MAGE, Gear.STORM_STAFF, Gear.WIND_AMULET, 0b11111_00011));
         assertThat(verified.roster()).containsExactly(me, friend);
         assertThat(verified.rosterIndex()).isZero();
         assertThat(signed.length).isLessThanOrEqualTo(HandshakeMessages.MAX_TOKEN_SIZE);

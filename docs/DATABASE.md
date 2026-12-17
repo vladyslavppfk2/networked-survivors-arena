@@ -23,6 +23,7 @@ erDiagram
     users ||--o{ player_items : bought
     users ||--o{ player_loadouts : "wears (per hero)"
     player_items ||--o{ player_loadouts : "weapon, amulet"
+    users ||--o{ hero_progress : "levels up (per hero)"
     users ||--o{ gold_transactions : "earned and spent"
     matches ||--o{ gold_transactions : rewards
     unlockables ||--o{ player_unlocks : "is unlocked by"
@@ -113,6 +114,12 @@ erDiagram
         varchar hero PK
         varchar weapon FK
         varchar amulet FK
+    }
+    hero_progress {
+        uuid user_id PK,FK
+        varchar hero PK
+        bigint experience
+        int talents
     }
     gold_transactions {
         bigint id PK
@@ -235,6 +242,12 @@ CREATE TABLE match_results (
 - Каталогу предметів у базі немає: назви, ціни й дія — у коді (`protocol/Gear`, `sim/WeaponStats`), бо змінюються разом із ним.
 
 Купівля — одна транзакція: `INSERT … ON CONFLICT DO NOTHING` у `player_items`, потім `UPDATE … SET gold = gold - ціна WHERE gold >= ціна`. Якщо будь-який крок не змінив жодного рядка, усе відкочується. Це перевірено десятьма одночасними запитами (ShopApiTest).
+
+### Міграція `V4__hero_talents.sql`
+
+- `hero_progress` — досвід кожного героя окремо і його дерево прокачки (бітова маска, `CHECK (talents < 32768)` — 15 вузлів). Рядок з'являється після першого матчу героєм або першої зміни дерева; немає рядка — рівень 1 і порожнє дерево.
+- Рівень у базі не зберігається: він рахується з досвіду (`Talents.level`), тож розійтися нема чому.
+- Досвід героя додається в тій самій транзакції, що й прийом звіту про матч, тож повторний звіт не подвоїть його. Зміна дерева блокує рядок (`SELECT … FOR UPDATE`) і перевіряє маску проти рівня.
 
 UUID генеруються в застосунку (UUIDv7 — впорядковані за часом, краще для B-tree індексів).
 
